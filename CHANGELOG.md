@@ -7,6 +7,8 @@
   `nextSentence`, `previousSentence`, where Android and Linux resume after a
   pause, and where long texts are split. Dart, Android and Linux follow the
   same rules, tested against one shared set of cases.
+- The example's texts have a paragraph to try this out with: dates, titles,
+  abbreviations, initials and, in Serbian Cyrillic, words in capitals.
 - Serbian Cyrillic words written in capitals are converted with capital
   digraphs: `ЉУБАВ` becomes `LJUBAV`, not `LjUBAV`.
 - If the platform's event stream fails or closes, the utterance being
