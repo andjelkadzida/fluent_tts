@@ -6,6 +6,8 @@
 
 #include "include/fluent_tts/fluent_tts_plugin.h"
 
+#include "sentence_breaks.h"
+
 #include <flutter_linux/flutter_linux.h>
 #include <libspeechd.h>
 
@@ -93,27 +95,7 @@ int Clamp100(double value) {
   return static_cast<int>(std::lround(value));
 }
 
-bool IsSpace(char c) { return c == ' ' || c == '\n' || c == '\t' || c == '\r'; }
-
-// Where the sentences of `text` start: after `.`, `!` or `?` followed by
-// whitespace, and after a line break. Never empty, so there is always one
-// message to send.
-std::vector<size_t> SentenceStarts(const std::string& text) {
-  std::vector<size_t> starts;
-  size_t i = 0;
-  while (i < text.size() && IsSpace(text[i])) ++i;
-  starts.push_back(i < text.size() ? i : 0);
-  for (; i < text.size(); ++i) {
-    const char c = text[i];
-    const bool end = c == '\n' || ((c == '.' || c == '!' || c == '?') &&
-                                   (i + 1 == text.size() || IsSpace(text[i + 1])));
-    if (!end) continue;
-    size_t next = i + 1;
-    while (next < text.size() && IsSpace(text[next])) ++next;
-    if (next < text.size() && next > starts.back()) starts.push_back(next);
-  }
-  return starts;
-}
+using fluent_tts_sentences::SentenceStarts;
 
 std::string StringArg(FlValue* args, const char* key) {
   FlValue* value = fl_value_lookup_string(args, key);

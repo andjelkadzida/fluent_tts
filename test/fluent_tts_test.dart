@@ -31,6 +31,36 @@ void main() {
       expect(identical(FluentTts.instance, tts), isTrue);
     });
 
+    test('an error on the event stream fails what is speaking', () async {
+      final first = tts.speak('one');
+      final second = tts.speak('two', mode: QueueMode.add);
+      fake.emitError(StateError('channel broke'));
+
+      final lost = isA<TtsException>().having(
+        (e) => e.code,
+        'code',
+        'engine_unavailable',
+      );
+      await expectLater(first.done, throwsA(lost));
+      // The queue moves on instead of waiting forever.
+      expect(fake.requests.last.text, 'two');
+      fake.emit(PlatformEventType.completed, pid(second));
+      expect(await second.done, SpeechOutcome.completed);
+    });
+
+    test('a closed event stream fails speech instead of hanging', () async {
+      final utterance = tts.speak('one');
+      await fake.closeEvents();
+      await expectLater(utterance.done, throwsA(isA<TtsException>()));
+      expect(tts.isBusy, isFalse);
+    });
+
+    test('a silence carries on when the event stream breaks', () async {
+      final pause = tts.silence(const Duration(milliseconds: 10));
+      fake.emitError(StateError('channel broke'));
+      expect(await pause.done, SpeechOutcome.completed);
+    });
+
     test(
       'speak reports events and completes when the platform is done',
       () async {

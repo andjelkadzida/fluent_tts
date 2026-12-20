@@ -1,4 +1,3 @@
-import 'package:fluent_tts/src/text_chunks.dart';
 import 'package:fluent_tts/src/transliteration.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -13,6 +12,15 @@ void main() {
         serbianCyrillicToLatin('Љубав и њива, џак.').text,
         'Ljubav i njiva, džak.',
       );
+    });
+
+    test('writes digraphs in capitals inside words in capitals', () {
+      expect(
+        serbianCyrillicToLatin('ЉУБАВ, ЊЕГОШ, ЏЕП, ПОЉЕ, НАЏ').text,
+        'LJUBAV, NJEGOŠ, DŽEP, POLJE, NADŽ',
+      );
+      expect(serbianCyrillicToLatin('Љ. Њ, Џ').text, 'Lj. Nj, Dž');
+      expect(serbianCyrillicToLatin('ЉУБАВ').toOriginal(2), 1); // U -> У
     });
 
     test('leaves everything else untouched', () {
@@ -32,24 +40,6 @@ void main() {
       expect(converted.toOriginal(7), 6); // n -> њ
       expect(converted.toOriginal(12), original.length); // one past the end
       expect(converted.toOriginal(99), original.length); // clamped
-    });
-  });
-
-  group('sentenceStarts', () {
-    test('finds where sentences begin', () {
-      expect(sentenceStarts('One. Two! Three?'), [0, 5, 10]);
-      expect(sentenceStarts('  Hi there.  Bye.'), [2, 13]);
-      expect(sentenceStarts('No end'), [0]);
-      expect(sentenceStarts('   '), isEmpty);
-    });
-
-    test('is not fooled by ellipses and decimals', () {
-      expect(sentenceStarts('Wait... what? 3.14 is pi.\nNew line'), [
-        0,
-        8,
-        14,
-        26,
-      ]);
     });
   });
 }

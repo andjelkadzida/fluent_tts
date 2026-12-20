@@ -6,7 +6,7 @@ The complete guide. For a short overview, see the [README](../README.md).
 
 | | Minimum |
 |---|---|
-| Flutter | 3.47 |
+| Flutter | 3.50.3 |
 | iOS | 13.0 |
 | macOS | 10.15 |
 | Android | API 24 (word events and precise resume need API 26) |
@@ -228,6 +228,12 @@ tts.speak('It was a dark night.', mode: QueueMode.add);
 
 On platforms that do not report words (Linux, some browsers), `position` is
 where speech last started, so these work sentence by sentence there.
+
+A sentence ends at `.`, `!`, `?`, `…` or a line break followed by
+whitespace, except where the period clearly does not end one: before a
+lowercase letter (`20. decembra`, `npr. jabuke`), between the numbers of a
+date (`20. 12. 1990.`), after a title (`dr. Petrović`, `prof. Jovanović`)
+and between initials (`J. R. R. Tolkien`).
 
 ### Media buttons
 

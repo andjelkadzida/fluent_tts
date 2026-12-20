@@ -61,7 +61,7 @@ MaterialApp(home: FluentTtsScope(child: HomePage()));
 ```
 
 This works under any app widget: `MaterialApp` from either Material
-library, `CupertinoApp` or `WidgetsApp`. Requires Flutter 3.47 or later.
+library, `CupertinoApp` or `WidgetsApp`. Requires Flutter 3.50.3 or later.
 
 Speak, from anywhere:
 
@@ -325,7 +325,7 @@ try {
 ## Status
 
 This is a new package. The Dart tests pass and it has been run on macOS, iOS, Android, Windows and Web.
-The web example is deployed to [GitHub Pages](https://andjelkadzida.github.io/fluent-tts/).
+The web example is deployed to [GitHub Pages](https://andjelkadzida.github.io/fluent_tts/).
 The Linux code has not yet been tested by the author; please report what you find.
 
 ## Getting Started

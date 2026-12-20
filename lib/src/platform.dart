@@ -20,7 +20,10 @@ enum PlatformEventType {
 class PlatformEvent {
   const PlatformEvent(this.type, this.id, {this.start, this.end, this.message});
 
+  /// What happened.
   final PlatformEventType type;
+
+  /// The id of the [SpeechRequest] it is about.
   final String id;
 
   /// UTF-16 offsets into the utterance's text, for [PlatformEventType.word].
@@ -40,8 +43,13 @@ class SpeechRequest {
     this.options = const SpeechOptions(),
   });
 
+  /// Identifies the utterance in the [PlatformEvent]s about it.
   final String id;
+
+  /// What to say.
   final String text;
+
+  /// How to say it.
   final SpeechOptions options;
 }
 

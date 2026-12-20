@@ -15,7 +15,7 @@ release only; please update to it before reporting.
 Please do not open a public issue for a security problem.
 
 Report it privately through GitHub: open the repository's
-[Security tab](https://github.com/andjelkadzida/fluent-tts/security) and
+[Security tab](https://github.com/andjelkadzida/fluent_tts/security) and
 choose **Report a vulnerability**. Include:
 
 - the fluent_tts version and the platform (Android, iOS, macOS, web, Windows
@@ -31,4 +31,4 @@ What to expect:
   unless you prefer to stay anonymous
 
 Ordinary bugs, such as speech not starting or a voice not being found, belong
-in the [issue tracker](https://github.com/andjelkadzida/fluent-tts/issues).
+in the [issue tracker](https://github.com/andjelkadzida/fluent_tts/issues).

@@ -154,7 +154,9 @@ void main() {
       expect(find.text('Measurement stopped.'), findsOneWidget);
     });
 
-    testWidgets('changing language cancels without another run', (tester) async {
+    testWidgets('changing language cancels without another run', (
+      tester,
+    ) async {
       await openPage(tester);
       await chooseRate(tester, 1.5);
       await startMeasurement(tester);

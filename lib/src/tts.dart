@@ -904,12 +904,33 @@ class FluentTts {
     if (_platformEvents != null) return;
     _platformEvents = _platform.events.listen(
       _onPlatformEvent,
-      onError: (Object _) {},
+      onError: (Object error) => _lostPlatform('$error'),
+      onDone: () {
+        // Listen again for the next utterance; this one cannot be saved.
+        _platformEvents = null;
+        _lostPlatform('the event stream was closed');
+      },
     );
     if (!_audioSent) {
       _audioSent = true;
       _ignore(_platform.configureAudio(_audio));
     }
+  }
+
+  /// The platform's reports about the active utterance broke off, so it
+  /// would never report its end and the queue would wait for it forever.
+  /// It fails instead, and the next one takes its turn. A [silence] is timed
+  /// here and needs no reports, so it carries on.
+  void _lostPlatform(String reason) {
+    final utterance = _active;
+    if (utterance == null || utterance.silence != null) return;
+    _fail(
+      utterance,
+      TtsException(
+        'engine_unavailable',
+        'The speech engine stopped reporting progress: $reason.',
+      ),
+    );
   }
 
   /// Gives the next waiting utterance its turn, if nothing is active.
@@ -1104,6 +1125,7 @@ class FluentTts {
       tag.split(RegExp('[-_]')).first.toLowerCase();
 
   void _send(Utterance utterance) {
+    _start(); // subscribes again if the platform's reports had ended
     final segment = utterance._segment;
     var text = utterance._offset == 0
         ? utterance.text

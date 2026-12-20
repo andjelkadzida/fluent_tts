@@ -29,6 +29,12 @@ class FakeTts extends TtsPlatform {
     );
   }
 
+  /// Reports an error on the event stream, as a broken channel would.
+  void emitError(Object error) => _controller.addError(error);
+
+  /// Ends the event stream, as a platform that went away would.
+  Future<void> closeEvents() => _controller.close();
+
   @override
   Stream<PlatformEvent> get events => _controller.stream;
 

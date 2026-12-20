@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        For security vulnerabilities, please use [private vulnerability reporting](https://github.com/andjelkadzida/fluent-tts/security/advisories/new) instead of opening a public issue.
+        For security vulnerabilities, please use [private vulnerability reporting](https://github.com/andjelkadzida/fluent_tts/security/advisories/new) instead of opening a public issue.
   - type: input
     id: package-version
     attributes:

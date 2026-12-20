@@ -1,0 +1,146 @@
+[
+  {
+    "name": "plain",
+    "text": "One. Two! Three?",
+    "starts": [
+      0,
+      5,
+      10
+    ]
+  },
+  {
+    "name": "leading space",
+    "text": "  Hi there.  Bye.",
+    "starts": [
+      2,
+      13
+    ]
+  },
+  {
+    "name": "no end",
+    "text": "No end",
+    "starts": [
+      0
+    ]
+  },
+  {
+    "name": "only space",
+    "text": "   ",
+    "starts": []
+  },
+  {
+    "name": "ellipsis and decimal",
+    "text": "Wait... what? 3.14 is pi.\nNew line",
+    "starts": [
+      0,
+      14,
+      26
+    ]
+  },
+  {
+    "name": "ordinal date",
+    "text": "Sastanak je 20. decembra u Beogradu. Dođite na vreme.",
+    "starts": [
+      0,
+      37
+    ]
+  },
+  {
+    "name": "numeric date",
+    "text": "Rođen je 20. 12. 1990. Tada je padao sneg.",
+    "starts": [
+      0,
+      23
+    ]
+  },
+  {
+    "name": "year at sentence end",
+    "text": "Rođen je 1990. Onda se preselio.",
+    "starts": [
+      0,
+      15
+    ]
+  },
+  {
+    "name": "title",
+    "text": "Pregled vodi dr. Petrović. Ponesite uput.",
+    "starts": [
+      0,
+      27
+    ]
+  },
+  {
+    "name": "title capitalised",
+    "text": "Dr. Ana Kovač je stigla. Počinjemo.",
+    "starts": [
+      0,
+      25
+    ]
+  },
+  {
+    "name": "Cyrillic title and ordinal",
+    "text": "Предаје проф. Јовановић 1. марта. Сви су позвани.",
+    "starts": [
+      0,
+      34
+    ]
+  },
+  {
+    "name": "abbreviation before lowercase",
+    "text": "Kupite voće, npr. jabuke i kruške. Ne zaboravite hleb.",
+    "starts": [
+      0,
+      35
+    ]
+  },
+  {
+    "name": "abbreviation at sentence end",
+    "text": "Imamo jabuke, kruške itd. Sutra stiže još.",
+    "starts": [
+      0,
+      26
+    ]
+  },
+  {
+    "name": "initials",
+    "text": "J. R. R. Tolkien wrote it. Then he rested.",
+    "starts": [
+      0,
+      27
+    ]
+  },
+  {
+    "name": "quoted next sentence",
+    "text": "Rekao je to. „Dobro\", odgovorila je.",
+    "starts": [
+      0,
+      13
+    ]
+  },
+  {
+    "name": "question and exclamation",
+    "text": "Gde si? Ovde sam! Dobro.",
+    "starts": [
+      0,
+      8,
+      18
+    ]
+  },
+  {
+    "name": "ellipsis before capital",
+    "text": "Čekaj… Šta je to?",
+    "starts": [
+      0,
+      7
+    ]
+  },
+  {
+    "name": "Chinese",
+    "text": "你好。今天好吗？很好！",
+    "starts": [
+      0,
+      3,
+      8
+    ]
+  }
+]

@@ -3,8 +3,7 @@ import 'package:flutter/foundation.dart';
 /// How natural a [Voice] sounds, as reported by the platform.
 enum VoiceQuality { standard, enhanced, premium }
 
-/// Gender of a [Voice]. Android does not report it, so voices there are
-/// always [unspecified].
+/// Gender of a [Voice]. Android does not report it, so voices there are always [unspecified].
 enum VoiceGender { unspecified, male, female }
 
 /// A voice installed on the device.
@@ -50,19 +49,21 @@ class Voice {
   /// BCP-47 language tag, for example `en-US`.
   final String locale;
 
+  /// How natural the voice sounds, as far as the platform says.
   final VoiceQuality quality;
+
+  /// The voice's gender, where the platform reports one.
   final VoiceGender gender;
 
   /// Whether the voice needs a network connection to synthesize.
   final bool requiresNetwork;
 
-  /// False for a voice the engine offers but whose data has not been
-  /// downloaded yet (Android). It cannot speak until the user installs it;
+  /// False for a voice the engine offers but whose data has not been downloaded yet (Android). It cannot speak until the user installs it;
   /// `FluentTts().voices()` leaves such voices out unless asked.
   final bool installed;
 
   /// Whether this voice speaks [languageTag].
-  ///
+
   /// `en` matches `en-US` and `en-GB`; `en-US` matches only `en-US`.
   bool speaks(String languageTag) {
     final want = languageTag.replaceAll('_', '-').toLowerCase();
@@ -80,20 +81,16 @@ class Voice {
   String toString() => 'Voice($name, $locale, ${quality.name})';
 }
 
-/// What to do when [SpeechOptions.language] is set and the device has no
-/// voice for that language.
-///
-/// "Related" languages are Serbian, Montenegrin, Bosnian and Croatian: a
-/// voice of one can read the others (see `FluentTts.relatedLanguages`).
+/// What to do when [SpeechOptions.language] is set and the device has no voice for that language.
+
+/// "Related" languages are Serbian, Montenegrin, Bosnian and Croatian: a voice of one can read the others (see `FluentTts.relatedLanguages`).
 enum VoiceFallback {
   /// The default. If a voice of a related language is installed, it reads
   /// the text, on every platform: an app in Serbian is read by an installed
-  /// Bosnian voice, for example. Serbian Cyrillic is converted to Latin for
-  /// a voice that needs it.
-  ///
+  /// Bosnian voice, for example. Serbian Cyrillic is converted to Latin for a voice that needs it.
+
   /// If no related voice is installed either, the utterance fails with a
-  /// [VoiceUnavailableException], so the app can show the user how to
-  /// install a voice.
+  /// [VoiceUnavailableException], so the app can show the user how to install a voice.
   automatic,
 
   /// Like [automatic], but a related voice is only used after the user has
@@ -131,18 +128,15 @@ class SpeechOptions {
   /// Voice to speak with. Wins over [language] when both are set.
   final Voice? voice;
 
-  /// BCP-47 language tag (`fr-FR`) used to pick a default voice when [voice]
-  /// is null. When both are null the device default voice is used.
-  ///
-  /// If no voice for this language is installed, [voiceFallback] decides
-  /// what happens.
+  /// BCP-47 language tag (`fr-FR`) used to pick a default voice when [voice] is null. When both are null the device default voice is used.
+
+  /// If no voice for this language is installed, [voiceFallback] decides what happens.
   final String? language;
 
   /// What to do when no voice for [language] is installed.
   final VoiceFallback voiceFallback;
 
-  /// Speed multiplier where `1.0` is the platform's normal speed on every
-  /// platform. Clamped to `0.1`–`3.0`. Values above 1 are approximate on
+  /// Speed multiplier where `1.0` is the platform's normal speed on every platform. Clamped to `0.1`–`3.0`. Values above 1 are approximate on
   /// Apple platforms because their rate scale is not linear.
   final double rate;
 
@@ -152,6 +146,7 @@ class SpeechOptions {
   /// Volume from `0.0` to `1.0`, relative to the device volume.
   final double volume;
 
+  /// A copy with the given fields replaced.
   SpeechOptions copyWith({
     Voice? voice,
     String? language,
@@ -180,8 +175,7 @@ class SpeechOptions {
   };
 }
 
-/// Whether the device can speak a language. See
-/// `FluentTts().languageStatus`.
+/// Whether the device can speak a language. See `FluentTts().languageStatus`.
 enum LanguageStatus {
   /// A voice for it is installed and ready.
   installed,
@@ -241,8 +235,7 @@ enum IosAudioMode {
 /// [AudioConfig.respectSilentMode] and [AudioConfig.otherAudio]: recording
 /// while speaking, Bluetooth routing, a particular mode.
 ///
-/// When set (see [AudioConfig.iosSession]) it replaces what fluent_tts would
-/// have chosen; those two settings then no longer apply on iOS.
+/// When set (see [AudioConfig.iosSession]) it replaces what fluent_tts would have chosen; those two settings then no longer apply on iOS.
 @immutable
 class IosAudioSession {
   const IosAudioSession({
@@ -257,12 +250,16 @@ class IosAudioSession {
       mode = IosAudioMode.standard,
       _automatic = true;
 
-  /// Hands the session back to fluent_tts: pass this to undo an earlier
-  /// explicit session.
+  /// Hands the session back to fluent_tts: pass this to undo an earlier explicit session.
   static const IosAudioSession automatic = IosAudioSession._managedByPlugin();
 
+  /// The `AVAudioSession` category.
   final IosAudioCategory category;
+
+  /// The category options, such as Bluetooth routing or mixing.
   final Set<IosAudioOption> options;
+
+  /// The `AVAudioSession` mode.
   final IosAudioMode mode;
   final bool _automatic;
 
@@ -410,6 +407,8 @@ class AudioConfig {
   /// [IosAudioSession.automatic] unless you need what those cannot express.
   final IosAudioSession iosSession;
 
+  /// A copy with the given settings replaced. `FluentTts.configureAudio`
+  /// uses it to change only the settings it is passed.
   AudioConfig copyWith({
     bool? respectSilentMode,
     OtherAudio? otherAudio,
@@ -482,6 +481,8 @@ class TtsException implements Exception {
 
   /// Short machine-readable code, for example `engine_unavailable`.
   final String code;
+
+  /// Human-readable description of what went wrong.
   final String message;
 
   @override
@@ -520,6 +521,8 @@ class VoiceUnavailableException extends TtsException {
   /// What was going to be spoken, and how, so that it can be spoken again
   /// once the user has decided what to do.
   final String? text;
+
+  /// The options [text] was to be spoken with.
   final SpeechOptions? options;
 
   /// Installed voices of related languages that could read the text
@@ -560,8 +563,13 @@ final class SpeechWord extends SpeechEvent {
     required this.word,
   });
 
+  /// Offset in the text where the word starts.
   final int start;
+
+  /// Offset in the text just past the word's end.
   final int end;
+
+  /// The word itself: the text from [start] to [end].
   final String word;
 }
 
@@ -589,8 +597,10 @@ final class SpeechCancelled extends SpeechEvent {
   const SpeechCancelled(super.utteranceId);
 }
 
+/// The utterance could not be spoken; [error] says why. Terminal.
 final class SpeechFailed extends SpeechEvent {
   const SpeechFailed(super.utteranceId, this.error);
 
+  /// What went wrong.
   final TtsException error;
 }

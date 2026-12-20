@@ -5,13 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'transliteration.dart';
 
 /// The words of the "voice not installed" dialog, in one language.
-///
+
 /// Built in: English, Serbian (Cyrillic and Latin), Croatian, Bosnian and
-/// Montenegrin; [forLocale] picks one. For any other language, make your own
-/// with the constructor or [copyWith] and pass it to the dialog.
-///
-/// `{language}`, `{name}`, `{locale}` and `{tag}` in the texts are replaced
-/// when the dialog is shown.
+/// Montenegrin; [forLocale] picks one. For any other language, make your own with the constructor or [copyWith] and pass it to the dialog.
+///  `{language}`, `{name}`, `{locale}` and `{tag}` in the texts are replaced when the dialog is shown.
 @immutable
 class MissingVoiceTexts {
   const MissingVoiceTexts({
@@ -50,6 +47,8 @@ class MissingVoiceTexts {
 
   /// The button shown instead where no app can open those settings.
   final String ok;
+
+  /// The button that closes the dialog without doing anything.
   final String cancel;
 
   /// "Use {name}".
@@ -112,6 +111,7 @@ class MissingVoiceTexts {
     };
   }
 
+  /// A copy with the given texts replaced, to change a few words of one of the built-in languages.
   MissingVoiceTexts copyWith({
     String? title,
     String? noVoice,
@@ -167,6 +167,7 @@ class MissingVoiceTexts {
     );
   }
 
+  /// English.
   static const MissingVoiceTexts english = MissingVoiceTexts(
     title: 'Voice not installed',
     noVoice: 'This device has no voice installed for {language}.',
@@ -258,6 +259,7 @@ class MissingVoiceTexts {
   /// Serbian in Latin script.
   static final MissingVoiceTexts serbianLatin = serbianCyrillic._inLatin();
 
+  /// Croatian.
   static const MissingVoiceTexts croatian = MissingVoiceTexts(
     title: 'Glas nije instaliran',
     noVoice: 'Na ovom uređaju nije instaliran glas za {language}.',
@@ -302,6 +304,7 @@ class MissingVoiceTexts {
     },
   );
 
+  /// Bosnian.
   static const MissingVoiceTexts bosnian = MissingVoiceTexts(
     title: 'Glas nije instaliran',
     noVoice: 'Na ovom uređaju nije instaliran glas za {language}.',
@@ -346,6 +349,7 @@ class MissingVoiceTexts {
     },
   );
 
+  /// Montenegrin.
   static const MissingVoiceTexts montenegrin = MissingVoiceTexts(
     title: 'Glas nije instaliran',
     noVoice: 'Na ovom uređaju nije instaliran glas za {language}.',

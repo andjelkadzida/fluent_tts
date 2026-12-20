@@ -29,13 +29,21 @@ bool containsCyrillic(String text) {
 ///
 /// The two scripts map letter for letter, so the result is what a Serbian
 /// speaker would write in Latin script, and what a Croatian or Bosnian voice
-/// can read. Everything that is not Serbian Cyrillic is left untouched.
+/// can read. `Љ`, `Њ` and `Џ` become `LJ`, `NJ` and `DŽ` in words written
+/// in capitals (`ЉУБАВ` is `LJUBAV`) and `Lj`, `Nj` and `Dž` otherwise.
+///
+/// Everything that is not Serbian Cyrillic is left untouched, including
+/// letters of other Cyrillic alphabets (`я`, `ѓ`), which have no Serbian
+/// Latin spelling.
 Transliteration serbianCyrillicToLatin(String text) {
   final out = StringBuffer();
   final offsets = <int>[];
   for (var i = 0; i < text.length; i++) {
     final char = text[i];
-    final latin = _serbian[char] ?? char;
+    var latin = _serbian[char] ?? char;
+    if (latin.length == 2 && _isUpper(char) && _inCapitals(text, i)) {
+      latin = latin.toUpperCase();
+    }
     out.write(latin);
     for (var k = 0; k < latin.length; k++) {
       offsets.add(i);
@@ -43,6 +51,19 @@ Transliteration serbianCyrillicToLatin(String text) {
   }
   offsets.add(text.length);
   return Transliteration(out.toString(), offsets);
+}
+
+bool _isLetter(String c) => c.toLowerCase() != c.toUpperCase();
+bool _isUpper(String c) => _isLetter(c) && c == c.toUpperCase();
+
+/// Whether the capital digraph letter at [index] is part of a word written
+/// in capitals: the next letter is a capital too, or, at the end of a word,
+/// the letter before it is.
+bool _inCapitals(String text, int index) {
+  if (index + 1 < text.length && _isLetter(text[index + 1])) {
+    return _isUpper(text[index + 1]);
+  }
+  return index > 0 && _isUpper(text[index - 1]);
 }
 
 const Map<String, String> _serbian = {
