@@ -1,3 +1,22 @@
+## 0.1.2
+
+- **Changed:** requires Flutter 3.50.3 (was 3.47).
+- Sentences are no longer cut at ordinal numbers, abbreviations, titles or
+  initials: `20. decembra`, `npr. jabuke`, `dr. Petrović` and
+  `J. R. R. Tolkien` stay within one sentence. This affects
+  `nextSentence`, `previousSentence`, where Android and Linux resume after a
+  pause, and where long texts are split. Dart, Android and Linux follow the
+  same rules, tested against one shared set of cases.
+- Serbian Cyrillic words written in capitals are converted with capital
+  digraphs: `ЉУБАВ` becomes `LJUBAV`, not `LjUBAV`.
+- If the platform's event stream fails or closes, the utterance being
+  spoken fails with `engine_unavailable` and the queue moves on, instead of
+  waiting forever for an end that will never be reported.
+- Android: compiles against SDK 36, and the plugin's Kotlin code has unit
+  tests.
+- Fixed the repository, issue tracker and example links, which pointed to
+  `fluent-tts` instead of `fluent_tts`.
+
 ## 0.1.1
 
 - **Changed:** the missing-voice dialog no longer needs `package:material_ui`.
@@ -5,7 +24,6 @@
   any app widget, including a `MaterialApp` from
   `package:flutter/material.dart`. `dialogBuilder` shows the app's own
   dialog instead.
-- **Changed:** requires Flutter 3.44 and Dart 3.12 (was 3.47 and 3.13).
 - `tts.defaults`: the options of every utterance that is given none. Speed
   is `1.0` unless changed.
 - `changeRate`, `changeVolume` and `changePitch` change the speech being

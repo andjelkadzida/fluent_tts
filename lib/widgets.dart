@@ -60,6 +60,7 @@ class FluentTtsScope extends StatefulWidget {
     this.onChoice,
   });
 
+  /// The widget below this one in the tree.
   final Widget child;
 
   /// The language to speak, as a tag such as `sr` or `hr-HR`. Defaults to
@@ -251,6 +252,7 @@ class MissingVoicePrompt extends StatefulWidget {
     this.onChoice,
   });
 
+  /// The widget below this one in the tree.
   final Widget child;
 
   /// The dialog's words; see [showMissingVoiceDialog].
@@ -330,6 +332,7 @@ class MissingVoiceDialogContent {
     this.relatedLabel,
   });
 
+  /// The dialog's heading.
   final String title;
 
   /// Which language has no voice, and which related voice could read it.

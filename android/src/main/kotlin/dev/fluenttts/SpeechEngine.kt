@@ -627,7 +627,7 @@ internal class SpeechEngine private constructor(private val context: Context) {
         var end = from + limit
         if (bySentence) {
             var cut = end
-            while (cut > from + 1 && !isSentenceBreak(text, cut)) cut--
+            while (cut > from + 1 && !SentenceBreaks.endsBefore(text, cut)) cut--
             if (cut > from + 1) return cut
         }
         val space = text.lastIndexOfAny(charArrayOf(' ', '\n', '\t'), end - 1)
@@ -656,19 +656,9 @@ internal class SpeechEngine private constructor(private val context: Context) {
     /** Start of the sentence containing [at], but never before [floor]. */
     private fun sentenceStart(text: String, at: Int, floor: Int): Int {
         var start = at.coerceIn(floor, text.length)
-        while (start > floor && !isSentenceBreak(text, start)) start--
+        while (start > floor && !SentenceBreaks.endsBefore(text, start)) start--
         while (start < at && text[start].isWhitespace()) start++
         return start
-    }
-
-    /** Whether a sentence ends right before index [at]. */
-    private fun isSentenceBreak(text: String, at: Int): Boolean {
-        if (at <= 0 || at > text.length) return false
-        return when (text[at - 1]) {
-            '\n', '。', '！', '？' -> true
-            '.', '!', '?', '…' -> at == text.length || text[at].isWhitespace()
-            else -> false
-        }
     }
 
     private fun voices(engine: TextToSpeech): Map<String, Voice> {

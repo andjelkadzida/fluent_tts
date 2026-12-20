@@ -86,9 +86,16 @@ enum IosTextToSpeechAudioCategoryOptions {
 class SpeechRateValidRange {
   SpeechRateValidRange(this.min, this.normal, this.max, this.platform);
 
+  /// The slowest rate.
   final double min;
+
+  /// The rate of normal speech.
   final double normal;
+
+  /// The fastest rate.
   final double max;
+
+  /// The platform these values are for.
   final TextToSpeechPlatform platform;
 }
 
@@ -166,11 +173,13 @@ class FlutterTts {
     }
   }
 
+  /// Stops speaking and empties the queue.
   Future<dynamic> stop() async {
     await _tts.stop();
     return 1;
   }
 
+  /// Pauses speech; returns 1 if something was paused.
   Future<dynamic> pause() async => await _tts.pause() ? 1 : 0;
 
   /// Not part of flutter_tts, where a paused utterance is continued by
@@ -179,6 +188,8 @@ class FlutterTts {
 
   // ------------------------------------------------------------ settings
 
+  /// The language of the following utterances, such as `en-US`. Clears
+  /// the voice set with [setVoice].
   Future<dynamic> setLanguage(String language) async {
     _language = language;
     _voice = null; // as in flutter_tts, a language resets the chosen voice
@@ -194,11 +205,13 @@ class FlutterTts {
     return 1;
   }
 
+  /// Volume from 0.0 to 1.0.
   Future<dynamic> setVolume(double volume) async {
     _volume = volume.clamp(0.0, 1.0).toDouble();
     return 1;
   }
 
+  /// Pitch from 0.5 to 2.0; 1.0 is normal.
   Future<dynamic> setPitch(double pitch) async {
     _pitch = pitch.clamp(0.5, 2.0).toDouble();
     return 1;
@@ -248,11 +261,13 @@ class FlutterTts {
     return 1;
   }
 
+  /// Whether [speak] completes only once the text has been spoken.
   Future<dynamic> awaitSpeakCompletion(bool awaitCompletion) async {
     _awaitSpeak = awaitCompletion;
     return 1;
   }
 
+  /// Whether [synthesizeToFile] completes only once the file is written.
   Future<dynamic> awaitSynthCompletion(bool awaitCompletion) async {
     _awaitSynth = awaitCompletion;
     return 1;
@@ -320,6 +335,8 @@ class FlutterTts {
   Future<void> setAudioAttributesForNavigation() =>
       _tts.configureAudio(navigationGuidance: true);
 
+  /// Switches to the Android speech engine with the package name
+  /// [engine]; returns 1 if it could be used.
   Future<dynamic> setEngine(String engine) async =>
       await _tts.setEngine(engine) ? 1 : 0;
 
@@ -356,6 +373,7 @@ class FlutterTts {
     return <String, String>{'name': voice.name, 'locale': voice.locale};
   }
 
+  /// Whether a voice for [language] is installed.
   Future<dynamic> isLanguageAvailable(String language) =>
       _tts.isLanguageAvailable(language);
 
@@ -396,18 +414,26 @@ class FlutterTts {
 
   // ------------------------------------------------------------ handlers
 
+  /// Called when an utterance starts to sound.
   void setStartHandler(void Function() callback) => _onStart = callback;
 
+  /// Called when an utterance has been spoken to the end.
   void setCompletionHandler(void Function() callback) => _onComplete = callback;
 
+  /// Called when an utterance is stopped before its end.
   void setCancelHandler(void Function() callback) => _onCancel = callback;
 
+  /// Called when speech is paused.
   void setPauseHandler(void Function() callback) => _onPause = callback;
 
+  /// Called when paused speech continues.
   void setContinueHandler(void Function() callback) => _onContinue = callback;
 
+  /// Called with a message when an utterance fails.
   void setErrorHandler(ErrorHandler handler) => _onError = handler;
 
+  /// Called for each word as it is spoken, with the text, the word's
+  /// start and end offsets, and the word.
   void setProgressHandler(ProgressHandler handler) => _onProgress = handler;
 
   /// Stops listening to speech events. Call when the object is no longer

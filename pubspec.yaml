@@ -4,8 +4,8 @@ description: >-
   setup. Speaks in the app's language and falls back to a related voice.
   No CocoaPods.
 version: 0.1.2
-repository: https://github.com/andjelkadzida/fluent-tts
-issue_tracker: https://github.com/andjelkadzida/fluent-tts/issues
+prepository: https://github.com/andjelkadzida/fluent_tts
+issue_tracker: https://github.com/andjelkadzida/fluent_tts/issues
 topics:
   - tts
   - text-to-speech
