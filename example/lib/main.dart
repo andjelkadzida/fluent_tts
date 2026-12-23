@@ -73,7 +73,11 @@ class _LanguageTestPageState extends State<LanguageTestPage> {
   bool _measureAgain = false;
   String _status = 'Loading voices…';
   String _spoken = '';
-  SpeechWord? _word;
+
+  /// The word being spoken. It changes several times a second, so it is
+  /// kept out of `setState`: only the spoken text listens to it, and the
+  /// controls are not rebuilt for every word.
+  final _word = ValueNotifier<SpeechWord?>(null);
   StreamSubscription<SpeechEvent>? _events;
 
   /// The voices offered in the dropdown, below "Automatic".
@@ -180,19 +184,23 @@ class _LanguageTestPageState extends State<LanguageTestPage> {
     _events?.cancel();
     setState(() {
       _spoken = utterance.text;
-      _word = null;
+      _word.value = null;
       _speaking = true;
       _paused = false;
       _status = 'Starting…';
     });
     _events = utterance.events.listen((event) {
       if (!mounted) return;
+      if (event is SpeechWord) {
+        _word.value = event; // no setState: see [_word]
+        return;
+      }
       setState(() {
         switch (event) {
           case SpeechStarted():
             _status = _describe(utterance);
           case SpeechWord():
-            _word = event;
+            break; // handled above
           case SpeechMuted():
             _status = 'The device volume is at zero. Turn it up to hear this.';
           case SpeechPaused():
@@ -260,7 +268,7 @@ class _LanguageTestPageState extends State<LanguageTestPage> {
   void _finish(String status) {
     _speaking = false;
     _paused = false;
-    _word = null;
+    _word.value = null;
     _status = status;
   }
 
@@ -368,7 +376,7 @@ class _LanguageTestPageState extends State<LanguageTestPage> {
       _measuredRate = null;
       _measureCancelled = false;
       _measureAgain = false;
-      _word = null;
+      _word.value = null;
       _spoken = text;
       _speaking = false;
       _paused = false;
@@ -418,6 +426,7 @@ class _LanguageTestPageState extends State<LanguageTestPage> {
     _events?.cancel();
     _tts.stop();
     _text.dispose();
+    _word.dispose();
     super.dispose();
   }
 
@@ -736,7 +745,6 @@ class _LanguageTestPageState extends State<LanguageTestPage> {
   /// marked. [large] is for wide windows, where it has a roomy pane to itself.
   List<Widget> _buildReadout(BuildContext context, {required bool large}) {
     final theme = Theme.of(context);
-    final word = _word;
     final textStyle = large
         ? theme.textTheme.headlineSmall
         : theme.textTheme.titleMedium;
@@ -751,24 +759,30 @@ class _LanguageTestPageState extends State<LanguageTestPage> {
         style: theme.textTheme.labelLarge,
       ),
       const SizedBox(height: 8),
-      if (word == null)
-        Text(_spoken, style: textStyle)
-      else
-        Text.rich(
-          TextSpan(
-            style: textStyle,
-            children: [
-              TextSpan(text: _spoken.substring(0, word.start)),
-              TextSpan(
-                text: word.word,
-                style: TextStyle(
-                  backgroundColor: theme.colorScheme.primaryContainer,
+      // Only this text is rebuilt as the highlight moves from word to word,
+      // and the RepaintBoundary keeps those repaints off the controls.
+      RepaintBoundary(
+        child: ValueListenableBuilder<SpeechWord?>(
+          valueListenable: _word,
+          builder: (context, word, _) => word == null
+              ? Text(_spoken, style: textStyle)
+              : Text.rich(
+                  TextSpan(
+                    style: textStyle,
+                    children: [
+                      TextSpan(text: _spoken.substring(0, word.start)),
+                      TextSpan(
+                        text: word.word,
+                        style: TextStyle(
+                          backgroundColor: theme.colorScheme.primaryContainer,
+                        ),
+                      ),
+                      TextSpan(text: _spoken.substring(word.end)),
+                    ],
+                  ),
                 ),
-              ),
-              TextSpan(text: _spoken.substring(word.end)),
-            ],
-          ),
         ),
+      ),
     ];
   }
 }
