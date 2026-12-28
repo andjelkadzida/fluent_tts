@@ -8,6 +8,7 @@ import 'package:web/web.dart' as web;
 import 'models.dart';
 import 'platform.dart';
 import 'text_chunks.dart';
+import 'voice_match.dart';
 
 /// [TtsPlatform] for the web, built on the browser's Web Speech API.
 class FluentTtsWeb extends TtsPlatform {
@@ -29,6 +30,9 @@ class FluentTtsWeb extends TtsPlatform {
   _Job? _job;
 
   Map<String, web.SpeechSynthesisVoice>? _voiceByUri;
+
+  /// Whether [voices] has already waited for the browser to load its voices.
+  bool _waitedForVoices = false;
 
   // Whether the browser has speech synthesis; checked once.
   late final bool _supported = web.window.has('speechSynthesis');
@@ -55,6 +59,7 @@ class FluentTtsWeb extends TtsPlatform {
       request,
       splitForSpeech(request.text, _chunkLimit(request.options.rate)),
     );
+    _chooseVoice(job);
     _job = job;
     _speakChunk(synth, job);
   }
@@ -94,12 +99,9 @@ class FluentTtsWeb extends TtsPlatform {
     final utterance = web.SpeechSynthesisUtterance(
       text.substring(pieceStart, chunkEnd),
     );
-    final voice = options.voice;
-    if (voice != null) {
-      final found = _findVoice(voice.id);
-      if (found != null) utterance.voice = found;
-    }
-    final language = options.language ?? voice?.locale;
+    final voice = job.voice;
+    if (voice != null) utterance.voice = voice;
+    final language = job.language;
     if (language != null) utterance.lang = language;
     // The browser scale already has 1.0 as normal speed and pitch.
     utterance.rate = options.rate.clamp(0.1, 3.0).toDouble();
@@ -110,9 +112,22 @@ class FluentTtsWeb extends TtsPlatform {
     // that was cut short by a pause, arrive late; drop them.
     bool live() => identical(_job, job) && job.generation == generation;
 
-    void send(PlatformEventType type, {int? start, int? end, String? message}) {
+    void send(
+      PlatformEventType type, {
+      int? start,
+      int? end,
+      String? message,
+      String? code,
+    }) {
       _events.add(
-        PlatformEvent(type, id, start: start, end: end, message: message),
+        PlatformEvent(
+          type,
+          id,
+          start: start,
+          end: end,
+          message: message,
+          code: code,
+        ),
       );
     }
 
@@ -153,6 +168,7 @@ class FluentTtsWeb extends TtsPlatform {
               ? 'The browser blocked speech: it is only allowed after the '
                     'user has interacted with the page.'
               : 'Speech synthesis failed: $code',
+          code: _failureCode(code),
         );
       }
     }).toJS;
@@ -174,6 +190,39 @@ class FluentTtsWeb extends TtsPlatform {
     _live = utterance;
     synth.speak(utterance);
   }
+
+  /// Settles the voice and language tag of [job] once, so that every piece
+  /// of it, and what follows a pause, is read by the same voice.
+  void _chooseVoice(_Job job) {
+    final options = job.request.options;
+    final named = options.voice;
+    job.language = options.language ?? named?.locale;
+    if (named != null) job.voice = _findVoice(named.id);
+
+    final language = job.language;
+    if (job.voice != null || language == null) return;
+    final voices = _synth.getVoices().toDart;
+    final index = chooseVoice(language, [
+      for (final voice in voices)
+        (locale: voice.lang, isDefault: voice.default_),
+    ]);
+    if (index == null) return;
+    job.voice = voices[index];
+    // The voice may be of another region than was asked for.
+    job.language = voices[index].lang.replaceAll('_', '-');
+  }
+
+  /// The [TtsErrorCodes] value for what the browser calls [error].
+  static String _failureCode(String error) => switch (error) {
+    'not-allowed' => TtsErrorCodes.notAllowed,
+    'network' => TtsErrorCodes.network,
+    'audio-busy' || 'audio-hardware' => TtsErrorCodes.outputFailed,
+    'synthesis-unavailable' => TtsErrorCodes.engineUnavailable,
+    'language-unavailable' ||
+    'voice-unavailable' => TtsErrorCodes.voiceUnavailable,
+    'text-too-long' => TtsErrorCodes.textTooLong,
+    _ => TtsErrorCodes.synthesisFailed,
+  };
 
   @override
   Future<void> synthesizeToFile(SpeechRequest request, String path) async {
@@ -253,8 +302,10 @@ class FluentTtsWeb extends TtsPlatform {
     final synth = _synth;
     _voiceByUri = null; // the list is being re-read; rebuild on next lookup
     var voices = synth.getVoices().toDart;
-    if (voices.isEmpty) {
-      // Most browsers load voices asynchronously; wait briefly for them.
+    if (voices.isEmpty && !_waitedForVoices) {
+      // Most browsers load voices asynchronously; wait briefly for them. Only
+      // the first time: `FluentTts` asks again while the list is empty, and a
+      // browser that lists no voices must not hold up every utterance.
       final loaded = Completer<void>();
       synth.addEventListener(
         'voiceschanged',
@@ -264,6 +315,7 @@ class FluentTtsWeb extends TtsPlatform {
         web.AddEventListenerOptions(once: true),
       );
       await loaded.future.timeout(const Duration(seconds: 2), onTimeout: () {});
+      _waitedForVoices = true;
       voices = synth.getVoices().toDart;
     }
     return <Voice>[
@@ -313,6 +365,12 @@ class _Job {
 
   /// Consecutive `(start, end)` ranges of the text that together cover it.
   final List<(int, int)> chunks;
+
+  /// The voice to set on its utterances; null leaves it to the browser.
+  web.SpeechSynthesisVoice? voice;
+
+  /// The language tag to set on its utterances.
+  String? language;
 
   /// The piece being spoken.
   int index = 0;

@@ -2,13 +2,8 @@ package dev.fluenttts
 
 /**
  * Where sentences end, by the same rules as `_isSentenceEnd` in
- * `lib/src/text_chunks.dart`; the cases in `test/fixtures/sentence_breaks.json`
- * describe both.
- *
- * A `.` or `…` ends a sentence only if whitespace (or the end of the text)
- * follows, and then not a lowercase letter (`20. decembra`), not a digit
- * after a number (`20. 12. 1990.`), nothing after a title (`dr. Petrović`)
- * and no capital after a single capital (`J. R. R. Tolkien`).
+ * `lib/src/text_chunks.dart`, which describes them; the cases in
+ * `test/fixtures/sentence_breaks.json` hold for both.
  */
 internal object SentenceBreaks {
     private val titles = setOf(
@@ -17,18 +12,40 @@ internal object SentenceBreaks {
         "госп", "св",
     )
 
+    private val months = setOf(
+        "januar", "jänner", "februar", "feber", "märz", "april", "mai", "juni",
+        "juli", "august", "september", "oktober", "november", "dezember",
+    )
+
+    private const val MARKS = "!?.…؟۔।॥።։"
+    private const val WIDE_MARKS = "。！？｡។။"
     private const val OPENERS = "\"'„“”‘’«»‹›([{"
+    private const val CLOSERS = "\"'”“’‘»«›‹)]}"
+    private const val WIDE_CLOSERS = "」』）】》〉”’"
+    private const val MAX_CLOSERS = 4
 
     /** Whether a sentence ends right before index [at]. */
     fun endsBefore(text: String, at: Int): Boolean {
         if (at <= 0 || at > text.length) return false
         val index = at - 1
-        return when (text[index]) {
-            '\n', '。', '！', '？' -> true
-            '!', '?' -> followedBySpaceOrEnd(text, index)
-            '.', '…' -> followedBySpaceOrEnd(text, index) && startsSentence(text, index)
-            else -> false
+        if (text[index] == '\n') return true
+
+        val wideMark = markBefore(text, index, WIDE_CLOSERS)
+        if (text[wideMark] in WIDE_MARKS) {
+            return at >= text.length || text[at] !in WIDE_CLOSERS
         }
+
+        val mark = markBefore(text, index, CLOSERS)
+        if (text[mark] !in MARKS || !followedBySpaceOrEnd(text, index)) return false
+        var next = at
+        while (next < text.length && (isSpace(text[next]) || text[next] in OPENERS)) next++
+        if (next >= text.length) return true
+
+        val closed = mark < index
+        val following = text[next]
+        val period = text[mark] == '.'
+        if ((closed || period || text[mark] == '…') && following.isLowerCase()) return false
+        return closed || !period || !continuesAfterPeriod(text, mark, next)
     }
 
     /** Offsets at which the sentences of [text] start, in order. */
@@ -50,6 +67,13 @@ internal object SentenceBreaks {
         return starts
     }
 
+    /** The index of the character before any [closers] that end at [index]. */
+    private fun markBefore(text: String, index: Int, closers: String): Int {
+        var mark = index
+        while (mark > 0 && index - mark < MAX_CLOSERS && text[mark] in closers) mark--
+        return mark
+    }
+
     private fun isSpace(c: Char): Boolean =
         c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == '\u00A0'
 
@@ -61,24 +85,26 @@ internal object SentenceBreaks {
     /** A letter that has an uppercase and a lowercase form, as in the Dart code. */
     private fun isCased(c: Char): Boolean = c.lowercaseChar() != c.uppercaseChar()
 
-    private fun startsSentence(text: String, index: Int): Boolean {
-        var next = index + 1
-        while (next < text.length && (isSpace(text[next]) || OPENERS.indexOf(text[next]) >= 0)) {
-            next++
-        }
-        if (next >= text.length) return true
-        val following = text[next]
-        if (following.isLowerCase()) return false
-        if (text[index] != '.') return true
-
+    /**
+     * Whether the period at [index] belongs to a number, an initial or a
+     * title, so that the sentence goes on with what is at [next].
+     */
+    private fun continuesAfterPeriod(text: String, index: Int, next: Int): Boolean {
         var wordStart = index
         while (wordStart > 0 && (isDigit(text[wordStart - 1]) || isCased(text[wordStart - 1]))) {
             wordStart--
         }
         val word = text.substring(wordStart, index)
-        if (word.isEmpty()) return true
-        if (isDigit(following) && word.all(::isDigit)) return false
-        if (word.length == 1 && word[0].isUpperCase() && following.isUpperCase()) return false
-        return word.lowercase() !in titles
+        if (word.isEmpty()) return false
+        val following = text[next]
+        if (word.all(::isDigit)) {
+            if (isDigit(following)) return true
+            if (word.length > 2) return false
+            var end = next
+            while (end < text.length && isCased(text[end])) end++
+            return text.substring(next, end).lowercase() in months
+        }
+        if (word.length == 1 && word[0].isUpperCase() && following.isUpperCase()) return true
+        return word.lowercase() in titles
     }
 }

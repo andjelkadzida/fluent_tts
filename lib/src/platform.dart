@@ -18,7 +18,14 @@ enum PlatformEventType {
 /// One report from a platform about the utterance with [id].
 @immutable
 class PlatformEvent {
-  const PlatformEvent(this.type, this.id, {this.start, this.end, this.message});
+  const PlatformEvent(
+    this.type,
+    this.id, {
+    this.start,
+    this.end,
+    this.message,
+    this.code,
+  });
 
   /// What happened.
   final PlatformEventType type;
@@ -32,6 +39,11 @@ class PlatformEvent {
 
   /// Human-readable detail, for [PlatformEventType.failed].
   final String? message;
+
+  /// What kind of failure it was, for [PlatformEventType.failed]: one of
+  /// [TtsErrorCodes], or `voice_not_downloaded` for a voice whose data is
+  /// not on the device yet.
+  final String? code;
 }
 
 /// One utterance for a platform to speak or render.

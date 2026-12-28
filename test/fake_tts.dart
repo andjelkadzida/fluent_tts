@@ -23,9 +23,17 @@ class FakeTts extends TtsPlatform {
     int? start,
     int? end,
     String? message,
+    String? code,
   }) {
     _controller.add(
-      PlatformEvent(type, id, start: start, end: end, message: message),
+      PlatformEvent(
+        type,
+        id,
+        start: start,
+        end: end,
+        message: message,
+        code: code,
+      ),
     );
   }
 

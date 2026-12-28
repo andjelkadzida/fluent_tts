@@ -10,8 +10,11 @@
 
 #include <flutter_linux/flutter_linux.h>
 #include <libspeechd.h>
+#include <sys/socket.h>
 
+#include <cerrno>
 #include <climits>
+#include <csignal>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -23,6 +26,27 @@
                               FluentTtsPlugin))
 
 namespace {
+
+// Whether there is a connection and the Speech Dispatcher daemon is still at
+// the other end; it can crash or be restarted at any time. No notification
+// arrives then for the message that was being spoken, and any further call
+// on the connection may wait for a reply forever, so this is checked first.
+//
+// The client library marks a lost connection by clearing one of these fields,
+// depending on its version, but 0.12.0-rc2 (in Ubuntu 24.04) does not notice
+// at all. So the socket is asked too: it has "nothing yet" when all is well,
+// and reads as ended when the daemon is gone.
+bool IsConnected(const SPDConnection* connection) {
+  if (connection == nullptr || connection->socket < 0 ||
+      connection->stream == nullptr) {
+    return false;
+  }
+  char byte;
+  const ssize_t got =
+      recv(connection->socket, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+  return got > 0 ||
+         (got < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR));
+}
 
 // The utterance being spoken.
 struct Job {
@@ -42,6 +66,8 @@ struct Job {
   // Speech Dispatcher id of the message being spoken; notifications carrying
   // any other id belong to something that was already stopped.
   int message_id = -1;
+  // How often Speech Dispatcher was connected to again for this utterance.
+  int reconnects = 0;
 };
 
 // Everything the plugin knows, in one C++ object so that GObject only has
@@ -58,14 +84,21 @@ struct State {
   int applied_rate = INT_MIN;
   int applied_pitch = INT_MIN;
   int applied_volume = INT_MIN;
+  SPDVoiceType default_voice_type = SPD_MALE1;
+  std::string default_language;
+
+  // Timer that looks after the connection while something is spoken; 0 when
+  // it is not running.
+  guint watch = 0;
 
   ~State() {
-    if (connection != nullptr) {
-      spd_cancel(connection);
-      spd_close(connection);
-    }
+    if (watch != 0) g_source_remove(watch);
+    if (IsConnected(connection)) spd_cancel(connection);
+    if (connection != nullptr) spd_close(connection);
   }
 };
+
+const int kMaxReconnects = 2;
 
 struct Notice {
   size_t message_id;
@@ -135,7 +168,7 @@ G_DEFINE_TYPE(FluentTtsPlugin, fluent_tts_plugin, g_object_get_type())
 static FluentTtsPlugin* g_plugin = nullptr;
 
 static void emit(FluentTtsPlugin* self, const char* type, const std::string& id,
-                 const char* message = nullptr) {
+                 const char* message = nullptr, const char* code = nullptr) {
   if (!self->state->listening || self->events == nullptr) return;
   g_autoptr(FlValue) event = fl_value_new_map();
   fl_value_set_string_take(event, "type", fl_value_new_string(type));
@@ -143,18 +176,21 @@ static void emit(FluentTtsPlugin* self, const char* type, const std::string& id,
   if (message != nullptr) {
     fl_value_set_string_take(event, "message", fl_value_new_string(message));
   }
+  if (code != nullptr) {
+    fl_value_set_string_take(event, "code", fl_value_new_string(code));
+  }
   fl_event_channel_send(self->events, event, nullptr, nullptr);
 }
 
 // Ends the current utterance with `type`.
 static void finish(FluentTtsPlugin* self, const char* type,
-                   const char* message = nullptr) {
+                   const char* message = nullptr, const char* code = nullptr) {
   State* state = self->state;
   if (!state->current) return;
   const std::string id = state->current->id;
   state->current.reset();
   state->paused = false;
-  emit(self, type, id, message);
+  emit(self, type, id, message, code);
 }
 
 // Stops the utterance in progress, which reports "cancel".
@@ -163,25 +199,154 @@ static void stop(FluentTtsPlugin* self) {
   if (!state->current) return;
   // Its own cancel notification is stale from here on.
   state->current->message_id = -1;
-  if (state->connection != nullptr) spd_cancel(state->connection);
+  if (IsConnected(state->connection)) spd_cancel(state->connection);
   finish(self, "cancel");
 }
 
-// Sends the current sentence of the current utterance.
-static void say_sentence(FluentTtsPlugin* self) {
-  State* state = self->state;
-  Job& job = *state->current;
+static void on_speechd_event(size_t message_id, size_t client_id,
+                             SPDNotificationType type);
+
+static void drop_connection(State* state) {
+  if (state->connection == nullptr) return;
+  spd_close(state->connection);
+  state->connection = nullptr;
+  // A new connection starts out with the daemon's own settings.
+  state->applied_voice.clear();
+  state->applied_rate = INT_MIN;
+  state->applied_pitch = INT_MIN;
+  state->applied_volume = INT_MIN;
+}
+
+static bool ensure_connection(State* state) {
+  if (IsConnected(state->connection)) return true;
+  drop_connection(state);
+  // Writing to a daemon that has just gone away must fail, not end the app.
+  // GLib does the same as soon as an app uses a socket of its own.
+  struct sigaction pipe_action;
+  if (sigaction(SIGPIPE, nullptr, &pipe_action) == 0 &&
+      pipe_action.sa_handler == SIG_DFL) {
+    signal(SIGPIPE, SIG_IGN);
+  }
+  SPDConnection* connection =
+      spd_open("fluent_tts", "main", nullptr, SPD_MODE_THREADED);
+  if (connection == nullptr) return false;
+  connection->callback_begin = on_speechd_event;
+  connection->callback_end = on_speechd_event;
+  connection->callback_cancel = on_speechd_event;
+  spd_set_notification_on(connection, SPD_BEGIN);
+  spd_set_notification_on(connection, SPD_END);
+  spd_set_notification_on(connection, SPD_CANCEL);
+  // What the user's configuration selects, to go back to after other choices.
+  const SPDVoiceType voice_type = spd_get_voice_type(connection);
+  state->default_voice_type = voice_type > 0 ? voice_type : SPD_MALE1;
+  char* language = spd_get_language(connection);
+  state->default_language = language != nullptr ? language : "";
+  free(language);
+  state->connection = connection;
+  return true;
+}
+
+// Sends the settings of `job` that differ from what the connection has.
+static void apply_settings(State* state, const Job& job) {
+  SPDConnection* connection = state->connection;
+  // Speech Dispatcher keeps what it was last told. A picked voice stays
+  // selected even after a change of language, and would read French with a
+  // German voice; choosing a voice type again is what lets it go. An utterance
+  // that names neither gets back the language the connection started with.
+  std::string key;
+  if (!job.voice_id.empty()) {
+    key = "v:" + job.voice_id;
+  } else if (!job.language.empty()) {
+    key = "l:" + job.language;
+  }
+  if (key != state->applied_voice) {
+    if (!job.voice_id.empty()) {
+      spd_set_synthesis_voice(connection, job.voice_id.c_str());
+    } else {
+      if (state->applied_voice.rfind("v:", 0) == 0) {
+        spd_set_voice_type(connection, state->default_voice_type);
+      }
+      const std::string& language =
+          job.language.empty() ? state->default_language : job.language;
+      if (!language.empty()) {
+        spd_set_language(connection, language.c_str());
+      }
+    }
+    state->applied_voice = key;
+  }
+  // Speech Dispatcher uses -100..100 with 0 as normal for all three.
+  const int rate = Clamp100(SpeechdRate(job.rate));
+  if (rate != state->applied_rate) {
+    spd_set_voice_rate(connection, rate);
+    state->applied_rate = rate;
+  }
+  const int pitch = Clamp100(100.0 * std::log2(job.pitch));
+  if (pitch != state->applied_pitch) {
+    spd_set_voice_pitch(connection, pitch);
+    state->applied_pitch = pitch;
+  }
+  const int volume = Clamp100(-100.0 + 200.0 * job.volume);
+  if (volume != state->applied_volume) {
+    spd_set_volume(connection, volume);
+    state->applied_volume = volume;
+  }
+}
+
+static gboolean check_connection(gpointer user_data);
+
+// Hands the current sentence to Speech Dispatcher. Returns its message id, or
+// a negative number if it was not accepted.
+static int send_sentence(State* state) {
+  const Job& job = *state->current;
   const size_t begin = job.sentences[job.sentence];
   const size_t end = job.sentence + 1 < job.sentences.size()
                          ? job.sentences[job.sentence + 1]
                          : job.text.size();
   const std::string piece = job.text.substr(begin, end - begin);
-  const int message_id = spd_say(state->connection, SPD_MESSAGE, piece.c_str());
+  return spd_say(state->connection, SPD_MESSAGE, piece.c_str());
+}
+
+// Sends the current sentence of the current utterance, connecting to Speech
+// Dispatcher again first if it has gone away.
+static void say_sentence(FluentTtsPlugin* self) {
+  State* state = self->state;
+  Job& job = *state->current;
+  int message_id = IsConnected(state->connection) ? send_sentence(state) : -1;
+  while (message_id < 0 && !IsConnected(state->connection) &&
+         job.reconnects < kMaxReconnects) {
+    ++job.reconnects;
+    if (!ensure_connection(state)) break;
+    apply_settings(state, job);
+    message_id = send_sentence(state);
+  }
   if (message_id < 0) {
-    finish(self, "error", "Speech Dispatcher rejected the text.");
+    if (!IsConnected(state->connection)) {
+      finish(self, "error", "The connection to Speech Dispatcher was lost.",
+             "engine_unavailable");
+    } else {
+      finish(self, "error", "Speech Dispatcher rejected the text.",
+             "synthesis_failed");
+    }
     return;
   }
   job.message_id = message_id;
+  if (state->watch == 0) {
+    state->watch = g_timeout_add_seconds(1, check_connection, self);
+  }
+}
+
+// Runs every second while something is spoken. If Speech Dispatcher went away
+// in the middle of a sentence, that sentence is spoken again.
+static gboolean check_connection(gpointer user_data) {
+  FluentTtsPlugin* self = FLUENT_TTS_PLUGIN(user_data);
+  State* state = self->state;
+  if (state->current && !state->paused && !IsConnected(state->connection)) {
+    state->current->message_id = -1;
+    say_sentence(self);
+  }
+  if (state->current && !state->paused) return G_SOURCE_CONTINUE;
+  state->watch = 0;
+  return G_SOURCE_REMOVE;
 }
 
 // Runs on the main loop for every Speech Dispatcher notification.
@@ -223,57 +388,6 @@ static void on_speechd_event(size_t message_id, size_t client_id,
                              SPDNotificationType type) {
   (void)client_id;
   g_idle_add(handle_notice, new Notice{message_id, type});
-}
-
-static bool ensure_connection(State* state) {
-  if (state->connection != nullptr) return true;
-  SPDConnection* connection =
-      spd_open("fluent_tts", "main", nullptr, SPD_MODE_THREADED);
-  if (connection == nullptr) return false;
-  connection->callback_begin = on_speechd_event;
-  connection->callback_end = on_speechd_event;
-  connection->callback_cancel = on_speechd_event;
-  spd_set_notification_on(connection, SPD_BEGIN);
-  spd_set_notification_on(connection, SPD_END);
-  spd_set_notification_on(connection, SPD_CANCEL);
-  state->connection = connection;
-  return true;
-}
-
-// Sends the settings of `job` that differ from what the connection has.
-static void apply_settings(State* state, const Job& job) {
-  SPDConnection* connection = state->connection;
-  // A voice chosen for an earlier utterance stays selected until another
-  // voice or language is requested; Speech Dispatcher cannot "unset" one.
-  if (!job.voice_id.empty()) {
-    const std::string key = "v:" + job.voice_id;
-    if (key != state->applied_voice) {
-      spd_set_synthesis_voice(connection, job.voice_id.c_str());
-      state->applied_voice = key;
-    }
-  } else if (!job.language.empty()) {
-    const std::string key = "l:" + job.language;
-    if (key != state->applied_voice) {
-      spd_set_language(connection, job.language.c_str());
-      state->applied_voice = key;
-    }
-  }
-  // Speech Dispatcher uses -100..100 with 0 as normal for all three.
-  const int rate = Clamp100(SpeechdRate(job.rate));
-  if (rate != state->applied_rate) {
-    spd_set_voice_rate(connection, rate);
-    state->applied_rate = rate;
-  }
-  const int pitch = Clamp100(100.0 * std::log2(job.pitch));
-  if (pitch != state->applied_pitch) {
-    spd_set_voice_pitch(connection, pitch);
-    state->applied_pitch = pitch;
-  }
-  const int volume = Clamp100(-100.0 + 200.0 * job.volume);
-  if (volume != state->applied_volume) {
-    spd_set_volume(connection, volume);
-    state->applied_volume = volume;
-  }
 }
 
 // Starts `job` now, replacing whatever is in progress.
@@ -357,8 +471,7 @@ static void method_call_cb(FlMethodChannel* channel, FlMethodCall* method_call,
     stop(self);
     response = success();
   } else if (strcmp(method, "pause") == 0) {
-    const bool ok =
-        state->current && !state->paused && state->connection != nullptr;
+    const bool ok = state->current && !state->paused;
     if (ok) {
       // spd_pause only takes effect at an index mark the synthesizer has not
       // passed yet. espeak-ng runs ahead of the audio, so a message often
@@ -367,14 +480,13 @@ static void method_call_cb(FlMethodChannel* channel, FlMethodCall* method_call,
       // not depend on the output module.
       state->paused = true;
       state->current->message_id = -1;
-      spd_cancel(state->connection);
+      if (IsConnected(state->connection)) spd_cancel(state->connection);
       emit(self, "pause", state->current->id);
     }
     g_autoptr(FlValue) value = fl_value_new_bool(ok);
     response = success(value);
   } else if (strcmp(method, "resume") == 0) {
-    const bool ok =
-        state->current && state->paused && state->connection != nullptr;
+    const bool ok = state->current && state->paused;
     if (ok) {
       state->paused = false;
       emit(self, "resume", state->current->id);

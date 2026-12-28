@@ -43,6 +43,58 @@ void main() {
       },
     );
 
+    test('seeking to the end also stops what is being said', () async {
+      final utterance = tts.speak(text);
+      fake.emit(PlatformEventType.started, pid(utterance));
+
+      expect(tts.seek(text.length), isTrue);
+      await pumpEventQueue();
+
+      expect(utterance.isFinished, isTrue);
+      expect(fake.log.last, 'stop');
+    });
+
+    test('changing to a language with no voice stops the old speech', () async {
+      fake.installed = const [Voice(id: 'e', name: 'E', locale: 'en-US')];
+      final utterance = tts.speak(text);
+      final failure = expectLater(
+        utterance.done,
+        throwsA(isA<VoiceUnavailableException>()),
+      );
+      await pumpEventQueue();
+      fake.emit(PlatformEventType.started, pid(utterance));
+
+      tts.changeOptions(const SpeechOptions(language: 'ja-JP'));
+      await failure;
+
+      expect(fake.log.last, 'stop');
+    });
+
+    test('pause while a new voice is being looked up holds speech', () async {
+      fake.installed = const [Voice(id: 'e', name: 'E', locale: 'en-US')];
+      final utterance = tts.speak(text);
+      await pumpEventQueue();
+      fake.emit(PlatformEventType.started, pid(utterance));
+
+      tts.changeOptions(const SpeechOptions(language: 'en-US'));
+      expect(await tts.pause(), isTrue);
+      await pumpEventQueue();
+
+      expect(tts.isPaused, isTrue);
+      expect(fake.requests, hasLength(1));
+      expect(await tts.resume(), isTrue);
+      await pumpEventQueue();
+      expect(fake.requests, hasLength(2));
+    });
+
+    test('an underscore in a language tag is sent as a hyphen', () async {
+      fake.installed = const [Voice(id: 'd', name: 'D', locale: 'de-AT')];
+      tts.speak('Hallo', options: const SpeechOptions(language: 'de_AT'));
+      await pumpEventQueue();
+
+      expect(fake.requests.single.options.language, 'de-AT');
+    });
+
     test('seek restarts from the offset as a new segment', () async {
       final utterance = tts.speak(text);
       final seen = <SpeechEvent>[];
@@ -81,6 +133,30 @@ void main() {
       // At the very start of a sentence, "previous" goes one sentence back.
       expect(tts.previousSentence(), isTrue);
       expect(fake.requests.last.text, 'Two. Three.');
+    });
+
+    test('an app can say itself where sentences start', () {
+      String? askedFor;
+      tts.sentenceSplitter = (text, language) {
+        askedFor = language;
+        return [9, 0, 4, 400]; // in any order; offsets past the end are dropped
+      };
+      final utterance = tts.speak(
+        'one two  three',
+        options: const SpeechOptions(
+          voice: Voice(id: 'v', name: 'V', locale: 'en-US'),
+        ),
+      );
+      fake.emit(PlatformEventType.started, pid(utterance));
+
+      expect(tts.nextSentence(), isTrue);
+      expect(askedFor, 'en-US');
+      expect(tts.position, 4);
+      expect(tts.nextSentence(), isTrue);
+      expect(tts.position, 9);
+      expect(tts.nextSentence(), isFalse);
+      expect(tts.previousSentence(), isTrue);
+      expect(tts.position, 4);
     });
 
     test('previous sentence restarts the current one when well into it', () {
@@ -617,6 +693,138 @@ void main() {
       fake.systemDefaultVoice = 'en2';
       expect(await tts.defaultVoice(language: 'en'), second);
       expect(await tts.defaultVoice(language: 'fr'), isNull);
+    });
+
+    test('defaultVoice prefers the region, then the quality', () async {
+      const australian = Voice(id: 'karen', name: 'Karen', locale: 'en-AU');
+      const british = Voice(id: 'daniel', name: 'Daniel', locale: 'en-GB');
+      const american = Voice(
+        id: 'ava',
+        name: 'Ava',
+        locale: 'en-US',
+        quality: VoiceQuality.premium,
+      );
+      fake.installed = const [australian, british, american];
+
+      expect(await tts.defaultVoice(language: 'en-GB'), british);
+      expect(await tts.defaultVoice(language: 'en-Latn-GB'), british);
+      expect(await tts.defaultVoice(language: 'en'), american);
+      expect(await tts.defaultVoice(language: 'en-ZA'), american);
+    });
+
+    test('a voice for another region of the language reads it', () async {
+      const german = Voice(id: 'anna', name: 'Anna', locale: 'de-DE');
+      fake.installed = const [english, german];
+      final utterance = tts.speak(
+        'Grüß Gott',
+        options: const SpeechOptions(language: 'de-AT'),
+      );
+      await pumpEventQueue();
+
+      // The platform is asked for a language it has, and picks the voice.
+      expect(fake.requests.single.options.language, 'de-DE');
+      expect(fake.requests.single.options.voice, isNull);
+      // The utterance still says what the app asked for.
+      expect(utterance.options.language, 'de-AT');
+      expect(utterance.substituteVoice, isNull);
+
+      // Changing the speed keeps the language that was found.
+      fake.emit(PlatformEventType.started, pid(utterance));
+      tts.changeRate(1.5);
+      expect(fake.requests.last.options.language, 'de-DE');
+      expect(fake.requests.last.options.rate, 1.5);
+
+      // Other options are looked up afresh.
+      tts.changeOptions(const SpeechOptions(language: 'en-US'));
+      await pumpEventQueue();
+      expect(fake.requests.last.options.language, 'en-US');
+    });
+
+    test('the platform is asked for the region that fits best', () async {
+      Future<String?> asked(
+        String language,
+        List<String> locales, {
+        String? systemDefault,
+      }) async {
+        FluentTts.resetForTesting();
+        fake = FakeTts()
+          ..systemDefaultVoice = systemDefault
+          ..installed = [
+            for (final locale in locales)
+              Voice(id: locale, name: locale, locale: locale),
+          ];
+        TtsPlatform.instance = fake;
+        FluentTts().speak('1', options: SpeechOptions(language: language));
+        await pumpEventQueue();
+        return fake.requests.single.options.language;
+      }
+
+      // A tag that some voice is listed under goes through as it is.
+      expect(await asked('en', ['en-GB', 'en-US']), 'en');
+      expect(await asked('en-US', ['en-GB', 'en-US']), 'en-US');
+
+      // The script is in one of the tags only.
+      expect(await asked('sr-Latn-RS', ['sr-RS']), 'sr-RS');
+      expect(await asked('bs-BA', ['bs-Latn-BA']), 'bs-Latn-BA');
+
+      // Chinese by script, as Flutter apps list it.
+      expect(await asked('zh-Hant', ['zh-CN', 'zh-TW']), 'zh-TW');
+      expect(await asked('zh-Hans', ['zh-HK', 'zh-CN']), 'zh-CN');
+      expect(await asked('zh-Hant-HK', ['zh-HK', 'zh-TW']), 'zh-HK');
+
+      // No voice for the region: what the system prefers, if it says.
+      const english = ['en-AU', 'en-GB', 'en-US'];
+      expect(await asked('en-ZA', english, systemDefault: 'en-GB'), 'en-GB');
+      expect(await asked('en-ZA', english, systemDefault: 'fr-FR'), 'en-AU');
+    });
+
+    test('a voice installed in the meantime is found', () async {
+      const french = Voice(id: 'amelie', name: 'Amélie', locale: 'fr-FR');
+      const inFrench = SpeechOptions(language: 'fr-FR');
+      fake.installed = const [english];
+      await failure(tts.speak('Bonjour', options: inFrench));
+      expect(fake.requests, isEmpty);
+
+      // The user does what the missing-voice dialog says and comes back.
+      fake.installed = const [english, french];
+      final utterance = tts.speak('Bonjour', options: inFrench);
+      await pumpEventQueue();
+      expect(utterance.isFinished, isFalse);
+      expect(fake.requests.single.text, 'Bonjour');
+    });
+
+    test('a queue without a voice reads the list again only once', () async {
+      const inFrench = SpeechOptions(language: 'fr-FR');
+      int readings() => fake.log.where((call) => call == 'voices').length;
+      fake.installed = const [english];
+      await failure(tts.speak('Un', options: inFrench));
+      expect(readings(), 1);
+
+      final queue = [
+        for (final text in ['Deux', 'Trois', 'Quatre', 'Cinq'])
+          tts.speak(text, options: inFrench, mode: QueueMode.add),
+      ];
+      for (final utterance in queue) {
+        await failure(utterance);
+      }
+      expect(readings(), 2);
+
+      // Speech that has its voice never causes a reading.
+      tts.speak('Hello', options: const SpeechOptions(language: 'en'));
+      await pumpEventQueue();
+      expect(readings(), 2);
+    });
+
+    test('a second reading that comes back empty changes nothing', () async {
+      const inFrench = SpeechOptions(language: 'fr-FR');
+      fake.installed = const [english];
+      await failure(tts.speak('Bonjour', options: inFrench));
+
+      // An empty list is not trusted, so it does not send French text to a
+      // platform that was just seen to have English only.
+      fake.installed = const [];
+      await failure(tts.speak('Bonjour', options: inFrench));
+      expect(fake.requests, isEmpty);
     });
 
     test('a voice lookup overtaken by new options is discarded', () async {

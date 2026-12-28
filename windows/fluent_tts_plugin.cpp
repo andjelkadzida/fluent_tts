@@ -11,6 +11,7 @@
 
 #include <sapi.h>
 #include <shellapi.h>
+#include <sperror.h>
 #include <wrl/client.h>
 
 #include <flutter/event_channel.h>
@@ -226,9 +227,10 @@ class FluentTtsPlugin : public flutter::Plugin {
   void Stop();
   void CloseFile();
   void ApplyVoice(const Job& job);
-  void Finish(const char* type, const char* message = nullptr);
+  void Finish(const char* type, const char* message = nullptr,
+              const char* code = nullptr);
   void Emit(const char* type, const std::string& id, const char* message = nullptr,
-            int start = -1, int end = -1);
+            int start = -1, int end = -1, const char* code = nullptr);
   void DrainEvents();
   static void __stdcall OnSapiEvent(WPARAM wparam, LPARAM lparam);
 
@@ -321,6 +323,8 @@ const std::vector<VoiceInfo>& FluentTtsPlugin::Voices(bool refresh) {
   if (refresh || !voices_loaded_) {
     voices_ = ListVoices();
     voices_loaded_ = true;
+    // A voice installed since may suit better than what was chosen before.
+    applied_voice_key_.clear();
   }
   return voices_;
 }
@@ -378,13 +382,17 @@ void FluentTtsPlugin::DrainEvents() {
 }
 
 void FluentTtsPlugin::Emit(const char* type, const std::string& id,
-                           const char* message, int start, int end) {
+                           const char* message, int start, int end,
+                           const char* code) {
   if (!sink_) return;
   EncodableMap event;
   event[EncodableValue("type")] = EncodableValue(std::string(type));
   event[EncodableValue("id")] = EncodableValue(id);
   if (message != nullptr) {
     event[EncodableValue("message")] = EncodableValue(std::string(message));
+  }
+  if (code != nullptr) {
+    event[EncodableValue("code")] = EncodableValue(std::string(code));
   }
   if (start >= 0) {
     event[EncodableValue("start")] = EncodableValue(start);
@@ -413,14 +421,15 @@ void FluentTtsPlugin::Stop() {
 }
 
 // Ends the current utterance with `type`.
-void FluentTtsPlugin::Finish(const char* type, const char* message) {
+void FluentTtsPlugin::Finish(const char* type, const char* message,
+                             const char* code) {
   if (current_ == nullptr) return;
   const std::string id = current_->id;
   current_.reset();
   paused_ = false;
   // The file is complete before "done" is reported.
   CloseFile();
-  Emit(type, id, message);
+  Emit(type, id, message, -1, -1, code);
 }
 
 // Finishes the audio file of a render, if there is one, and gives the voice
@@ -451,6 +460,18 @@ void FluentTtsPlugin::ApplyVoice(const Job& job) {
     const std::string prefix = want + "-";
     for (const VoiceInfo& voice : voices) {
       if (voice.locale_lower == want || voice.locale_lower.rfind(prefix, 0) == 0) {
+        chosen = voice.token.Get();
+        break;
+      }
+    }
+  }
+  // No voice for that region: one for another region of the same language
+  // reads it (de-DE for de-AT), not the system's voice for another language.
+  if (chosen == nullptr && !want.empty()) {
+    const std::string base = want.substr(0, want.find_first_of("-_"));
+    const std::string prefix = base + "-";
+    for (const VoiceInfo& voice : voices) {
+      if (voice.locale_lower == base || voice.locale_lower.rfind(prefix, 0) == 0) {
         chosen = voice.token.Get();
         break;
       }
@@ -534,15 +555,21 @@ void FluentTtsPlugin::Speak(std::unique_ptr<Job> job) {
         FAILED(file->BindToFile(current.path.c_str(), SPFM_CREATE_ALWAYS,
                                 &kWaveFormatId, &format, 0)) ||
         FAILED(voice_->SetOutput(file.Get(), TRUE))) {
-      Finish("error", "The audio file could not be created.");
+      Finish("error", "The audio file could not be created.", "file_failed");
       return;
     }
     file_ = file;
   }
 
   ULONG stream = 0;
-  if (FAILED(voice_->Speak(spoken->c_str(), flags, &stream))) {
-    Finish("error", "The speech engine rejected the text.");
+  const HRESULT spoke = voice_->Speak(spoken->c_str(), flags, &stream);
+  if (FAILED(spoke)) {
+    // SAPI answers "not found" when the PC has no device to play audio on.
+    const bool no_output = current.path.empty() && spoke == SPERR_NOT_FOUND;
+    Finish("error",
+           no_output ? "There is no audio device to speak on."
+                     : "The speech engine rejected the text.",
+           no_output ? "output_failed" : "synthesis_failed");
     return;
   }
   current.stream = stream;
@@ -589,8 +616,9 @@ void FluentTtsPlugin::HandleMethodCall(
     Stop();
     result->Success();
   } else if (method == "pause") {
-    const bool ok = current_ != nullptr && !paused_ && voice_ &&
-                    SUCCEEDED(voice_->Pause());
+    // A file being rendered cannot be paused, as on the other platforms.
+    const bool ok = current_ != nullptr && current_->path.empty() && !paused_ &&
+                    voice_ && SUCCEEDED(voice_->Pause());
     if (ok) {
       paused_ = true;
       Emit("pause", current_->id);

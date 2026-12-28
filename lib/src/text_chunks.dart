@@ -49,33 +49,78 @@ bool _isSpace(String text, int index) {
 bool _followedBySpaceOrEnd(String text, int index) =>
     index + 1 >= text.length || _isSpace(text, index + 1);
 
+/// Marks that end a sentence when whitespace follows: Latin, Cyrillic, Greek
+/// and similar, then Arabic, Urdu, Hindi and its relatives, Amharic, Armenian.
+const String _marks = '!?.…؟۔।॥።։';
+
+/// Marks of scripts written without spaces, which need none after them:
+/// Chinese, Japanese, Khmer, Burmese.
+const String _wideMarks = '。！？｡។။';
+
+/// Quotes and brackets that may follow the mark and still belong to the
+/// sentence. Some of them open a quotation in one language and close it in
+/// another.
+const String _closers = '"\'”“’‘»«›‹)]}';
+const String _wideClosers = '」』）】》〉”’';
+const int _maxClosers = 4;
+
+/// The index of the character before any [closers] that end at [index].
+int _markBefore(String text, int index, String closers) {
+  var mark = index;
+  while (mark > 0 &&
+      index - mark < _maxClosers &&
+      closers.contains(text[mark])) {
+    mark--;
+  }
+  return mark;
+}
+
 /// Whether a sentence ends right after `text[index]`.
 ///
 /// The same rules are implemented natively for Android
 /// (`SentenceBreaks.endsBefore`) and Linux (`IsSentenceEnd`); the cases
 /// in `test/fixtures/sentence_breaks.json` describe all three.
 ///
-/// A `.` or `…` ends a sentence only if it is followed by whitespace (or
-/// the end of the text) and then not by:
+/// A line break always ends a sentence. Otherwise it takes a mark such as
+/// `.`, `?` or `।`, followed by whitespace (or the end of the text). Closing
+/// quotes and brackets after the mark still belong to the sentence, which
+/// then goes on if a lowercase letter follows: `"Stop!" she said`.
 ///
-/// * a lowercase letter: `20. decembra`, `npr. jabuke`, `Wait... what?`;
+/// A `.` or `…` does not end a sentence either when it is followed by a
+/// lowercase letter: `20. decembra`, `npr. jabuke`, `Wait... what?`. Nor does
+/// a `.` that is followed by:
+///
 /// * a digit, after a number: `20. 12. 1990.`;
+/// * a German month, after a number: `3. Oktober`;
 /// * anything, after a title such as `dr.` or `prof.`: `dr. Petrović`;
 /// * an uppercase letter, after a single uppercase letter (an initial):
 ///   `J. R. R. Tolkien`.
 bool _isSentenceEnd(String text, int index) {
-  switch (text[index]) {
-    case '\n' || '。' || '！' || '？':
-      return true;
-    case '!' || '?':
-      return _followedBySpaceOrEnd(text, index);
-    case '.' || '…':
-      // "3.14" and "example.com" are not sentence ends.
-      if (!_followedBySpaceOrEnd(text, index)) return false;
-      return _startsSentence(text, index);
-    default:
-      return false;
+  if (text[index] == '\n') return true;
+
+  final wideMark = _markBefore(text, index, _wideClosers);
+  if (_wideMarks.contains(text[wideMark])) {
+    return index + 1 >= text.length || !_wideClosers.contains(text[index + 1]);
   }
+
+  // "3.14" and "example.com" are not sentence ends.
+  final mark = _markBefore(text, index, _closers);
+  if (!_marks.contains(text[mark]) || !_followedBySpaceOrEnd(text, index)) {
+    return false;
+  }
+  var next = index + 1;
+  while (next < text.length &&
+      (_isSpace(text, next) || _openers.contains(text[next]))) {
+    next++;
+  }
+  if (next >= text.length) return true;
+
+  final closed = mark < index;
+  final period = text[mark] == '.';
+  if ((closed || period || text[mark] == '…') && _isLower(text[next])) {
+    return false;
+  }
+  return closed || !period || !_continuesAfterPeriod(text, mark, next);
 }
 
 /// Titles written before a name, after which a period never ends a
@@ -105,6 +150,24 @@ const Set<String> _titles = {
   'св',
 };
 
+/// German months, which are capitalised even in the middle of a sentence.
+const Set<String> _months = {
+  'januar',
+  'jänner',
+  'februar',
+  'feber',
+  'märz',
+  'april',
+  'mai',
+  'juni',
+  'juli',
+  'august',
+  'september',
+  'oktober',
+  'november',
+  'dezember',
+};
+
 /// Opening quotes and brackets, skipped when looking at what follows a
 /// period.
 const String _openers = '"\'„“”‘’«»‹›([{';
@@ -115,30 +178,27 @@ bool _isLetterOrDigit(String c) => _isDigit(c) || _isLetter(c);
 bool _isLower(String c) => _isLetter(c) && c == c.toLowerCase();
 bool _isUpper(String c) => _isLetter(c) && c == c.toUpperCase();
 
-/// For a `.` or `…` at [index] that is followed by whitespace or the end:
-/// whether what comes before and after it make it a sentence end.
-bool _startsSentence(String text, int index) {
-  var next = index + 1;
-  while (next < text.length &&
-      (_isSpace(text, next) || _openers.contains(text[next]))) {
-    next++;
-  }
-  if (next >= text.length) return true;
-  final following = text[next];
-  if (_isLower(following)) return false;
-  if (text[index] != '.') return true;
-
+/// Whether the period at [index] belongs to a number, an initial or a title,
+/// so that the sentence goes on with what is at [next].
+bool _continuesAfterPeriod(String text, int index, int next) {
   var wordStart = index;
   while (wordStart > 0 && _isLetterOrDigit(text[wordStart - 1])) {
     wordStart--;
   }
   final word = text.substring(wordStart, index);
-  if (word.isEmpty) return true;
-  if (_isDigit(following) && word.split('').every(_isDigit)) return false;
-  if (word.length == 1 && _isUpper(word) && _isUpper(following)) {
-    return false;
+  if (word.isEmpty) return false;
+  final following = text[next];
+  if (word.split('').every(_isDigit)) {
+    if (_isDigit(following)) return true;
+    if (word.length > 2) return false;
+    var end = next;
+    while (end < text.length && _isLetter(text[end])) {
+      end++;
+    }
+    return _months.contains(text.substring(next, end).toLowerCase());
   }
-  return !_titles.contains(word.toLowerCase());
+  if (word.length == 1 && _isUpper(word) && _isUpper(following)) return true;
+  return _titles.contains(word.toLowerCase());
 }
 
 bool _isClauseEnd(String text, int index) {

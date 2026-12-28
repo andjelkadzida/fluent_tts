@@ -43,11 +43,40 @@ void main() {
 
   test('voices and languages come back in the old shapes', () async {
     fake.installed = const [Voice(id: 'lana', name: 'Lana', locale: 'hr-HR')];
-    expect(await flutterTts.getVoices, [
-      {'name': 'Lana', 'locale': 'hr-HR'},
-    ]);
+    // Tests run as Android.
+    const onAndroid = {
+      'name': 'Lana',
+      'locale': 'hr-HR',
+      'quality': 'normal',
+      'network_required': '0',
+    };
+    expect(await flutterTts.getVoices, [onAndroid]);
     expect(await flutterTts.getLanguages, ['hr-HR']);
     expect(await flutterTts.isLanguageAvailable('hr-HR'), isTrue);
+
+    try {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      expect(await flutterTts.getVoices, [
+        {
+          'name': 'Lana',
+          'locale': 'hr-HR',
+          'identifier': 'lana',
+          'gender': 'unspecified',
+          'quality': 'default',
+        },
+      ]);
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      expect(await flutterTts.getVoices, [
+        {
+          'name': 'Lana',
+          'locale': 'hr-HR',
+          'identifier': 'lana',
+          'gender': 'unknown',
+        },
+      ]);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   test('the rest of the old API is there and answers sensibly', () async {
@@ -68,10 +97,10 @@ void main() {
       'sr': false,
       'fr': false,
     });
-    expect(await flutterTts.getDefaultVoice, {
-      'name': 'Lana',
-      'locale': 'hr-HR',
-    });
+    expect(
+      await flutterTts.getDefaultVoice,
+      allOf(containsPair('name', 'Lana'), containsPair('locale', 'hr-HR')),
+    );
     expect(await flutterTts.getDefaultEngine, isNull);
     // Tests run as Android.
     expect(await flutterTts.getMaxSpeechInputLength, 4000);
@@ -104,14 +133,11 @@ void main() {
 
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     try {
-      await flutterTts.setIosAudioCategory(
-        IosTextToSpeechAudioCategory.ambientSolo,
-        [
-          IosTextToSpeechAudioCategoryOptions.mixWithOthers,
-          IosTextToSpeechAudioCategoryOptions.duckOthers,
-        ],
-        IosTextToSpeechAudioMode.spokenAudio,
-      );
+      await flutterTts
+          .setIosAudioCategory(IosTextToSpeechAudioCategory.ambientSolo, [
+            IosTextToSpeechAudioCategoryOptions.mixWithOthers,
+            IosTextToSpeechAudioCategoryOptions.duckOthers,
+          ], IosTextToSpeechAudioMode.spokenAudio);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
@@ -139,6 +165,20 @@ void main() {
     await pumpEventQueue();
 
     expect(calls, ['start', 'word:world', 'complete']);
+  });
+
+  test('handlers can be assigned directly, and removed', () async {
+    final calls = <String>[];
+    flutterTts.startHandler = () => calls.add('start');
+    flutterTts.completionHandler = () => calls.add('complete');
+    flutterTts.startHandler = null;
+
+    await flutterTts.speak('Hello');
+    final id = fake.requests.single.id;
+    fake.emit(PlatformEventType.started, id);
+    fake.emit(PlatformEventType.completed, id);
+    await pumpEventQueue();
+    expect(calls, ['complete']);
   });
 
   test('awaitSpeakCompletion waits for the end of speech', () async {

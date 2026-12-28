@@ -5,9 +5,12 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
+  workflow_call: # publish.yml runs all of this before it releases a version
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # github.workflow is the calling workflow, so that a release does not cancel
+  # the ordinary run for the same push, or the other way round.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -19,12 +22,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           cache: true
       - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed .
       - run: flutter analyze
       - run: flutter test --coverage
       - name: Test example
@@ -46,31 +50,66 @@ jobs:
               printf "### Unit-test line coverage\n\n%.1f%% (%d of %d lines)\n", 100 * hit / total, hit, total
             }
           ' coverage/lcov.info >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flutter-unit-coverage
           path: coverage/lcov.info
           if-no-files-found: error
 
   test-minimum:
-    name: Analyze and test (Flutter 3.50.3)
+    name: Analyze and test (Flutter 3.44.0)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
-          flutter-version: "3.50.3"
+          flutter-version: "3.44.0"
           cache: true
-      - run: flutter pub get
-      - run: flutter analyze
-      - run: flutter test
-      - name: Test example
-        working-directory: example
+      # The plugin only: the example uses material_ui, which needs a newer
+      # Flutter than the plugin does. --no-pub keeps the later commands from
+      # resolving the example after all.
+      - run: flutter pub get --no-example
+      - run: flutter analyze --no-pub lib test
+      - run: flutter test --no-pub
+
+  # The Android and Apple build files are what sets the oldest Flutter version
+  # the plugin works with, so they are built with exactly that version, in a
+  # new app as its `flutter create` makes it.
+  build-minimum:
+    name: Build ${{ matrix.target }} (Flutter 3.44.0)
+    needs: [test, test-minimum]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: android
+            os: ubuntu-latest
+            build: flutter build apk --debug
+          - target: ios
+            os: macos-latest
+            build: flutter build ios --simulator --debug
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: matrix.target == 'android'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: "3.44.0"
+          cache: true
+      - name: Create an app that uses the plugin
         run: |
-          flutter pub get
-          flutter analyze
-          flutter test
+          flutter create --platforms=${{ matrix.target }} "$RUNNER_TEMP/minimum_app"
+          cd "$RUNNER_TEMP/minimum_app"
+          flutter pub add fluent_tts --path "$GITHUB_WORKSPACE"
+      - name: Build
+        working-directory: ${{ runner.temp }}/minimum_app
+        run: ${{ matrix.build }}
 
   build:
     name: Build ${{ matrix.target }}
@@ -112,8 +151,8 @@ jobs:
             build: flutter build windows --release
             artifact: example/build/windows/x64/runner/Release/
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         if: matrix.target == 'android'
         with:
           distribution: temurin
@@ -126,7 +165,7 @@ jobs:
       - name: Install Windows Flutter setup dependency
         if: matrix.target == 'windows'
         run: choco install unzip --no-progress -y
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           cache: true
@@ -144,7 +183,7 @@ jobs:
         if: matrix.pack
         working-directory: example
         run: ${{ matrix.pack }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.artifact
         with:
           name: fluent_tts-example-${{ matrix.target }}
@@ -157,8 +196,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           cache: true
@@ -171,14 +210,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
             libspeechd-dev speech-dispatcher speech-dispatcher-espeak-ng espeak-ng \
             pulseaudio xvfb
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           cache: true
@@ -193,6 +232,38 @@ jobs:
           pactl set-default-sink silent
           xvfb-run -a flutter test integration_test -d linux
 
+  integration-desktop:
+    # Informational for now: the test machines differ in which voices and audio
+    # devices they have, so a failure here does not fail the workflow.
+    name: Integration tests (${{ matrix.target }})
+    needs: [test, test-minimum]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos
+            os: macos-latest
+          - target: windows
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Windows Flutter setup dependency
+        if: matrix.target == 'windows'
+        run: choco install unzip --no-progress -y
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          cache: true
+      - name: Generate the example's ${{ matrix.target }} project
+        working-directory: example
+        run: flutter create --platforms=${{ matrix.target }} .
+      - name: Run
+        working-directory: example
+        run: flutter test integration_test -d ${{ matrix.target }}
+
   integration-android:
     # Informational for now: emulator images differ in which speech engine
     # and voices they ship, so a failure here does not fail the workflow.
@@ -202,8 +273,8 @@ jobs:
     timeout-minutes: 45
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "17"
@@ -212,14 +283,14 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           cache: true
       - name: Generate the example's android project
         working-directory: example
         run: flutter create --platforms=android .
-      - uses: reactivecircus/android-emulator-runner@v2
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34
           target: google_apis

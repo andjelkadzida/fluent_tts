@@ -1,3 +1,58 @@
+## Unreleased
+
+- Seeking to the end of a text, or changing to a language with no voice, now
+  also stops what was being spoken.
+- `pause` called while a new voice is still being looked up no longer lets
+  speech start afterwards.
+- A tag written `de_AT` is understood like `de-AT`.
+- Web: when a language has only one voice, or the browser's default voice is
+  one of several, that voice is set on the utterance, so it does not depend on
+  the browser going by the language tag.
+- Linux: a voice picked for one utterance no longer reads later text in other
+  languages.
+- Windows: `pause` no longer pauses the rendering of an audio file, and a
+  refreshed voice list is used by the next utterance.
+- Windows: when there is no voice for a language's region, a voice for another
+  region of the same language is used (`de-DE` for `de-AT`).
+- **Changed:** requires Flutter 3.44 and Dart 3.12 (was Flutter 3.50.3), which
+  is the oldest version the Android and Apple builds support.
+- A voice installed while the app is running is found by the next `speak`
+  that needs it. Before, the missing-voice dialog came back until the app was
+  restarted.
+- A language with a voice for another region only is read by that voice on
+  every platform: `de-AT` by a `de-DE` voice, `zh-Hant` by a `zh-TW` one.
+  Before, the platform was asked for a voice it does not have, and on Windows
+  the system's default voice read the text, whatever its language.
+- `defaultVoice` prefers a voice of the region that was asked for and then the
+  best quality, instead of the first region in alphabetical order.
+- An empty voice list is no longer remembered. In a browser that was slow to
+  load its voices, missing voices went unnoticed until the page was reloaded.
+- Android and Linux: when the speech engine crashes or is restarted, speech
+  continues where it was. Before, the utterance never ended (Android) or every
+  later one failed until the app was restarted (Linux).
+- Sentences end after closing quotes and brackets (`"Hello." Then`), at the
+  marks of Arabic, Urdu, Hindi and other scripts, and no longer inside German
+  dates (`3. Oktober`). `sentenceSplitter` lets an app decide for itself.
+- `TtsException.code` tells failures apart: `not_allowed` in a browser before
+  the first click, `network`, `output_failed` and others, listed in
+  `TtsErrorCodes`. **Changed:** these used to be `synthesis_failed`.
+- **Changed:** on iOS, macOS and Android speech pauses when headphones are
+  unplugged. `configureAudio(pauseWhenUnplugged: false)` turns that off.
+- `FluentTtsScope` works in the `builder` of `MaterialApp.router`: give it the
+  router's `navigatorKey`.
+- `SpeechOptions.copyWith` can take out the voice and the language
+  (`clearVoice`, `clearLanguage`), and `configureAudio` the media title
+  (`clearMediaTitle`).
+- Android: `setEngine` returns false for an engine that is not installed,
+  instead of true with the default engine in use.
+- Android: text is never read by the voice of the utterance before it when the
+  engine does not know the language.
+- iOS and macOS: a language tag the system does not know is read by a voice of
+  the same language instead of the system's default voice.
+- `flutter_tts_compat.dart`: `getVoices` and `getDefaultVoice` return the other
+  keys of flutter_tts too (`identifier`, `gender`, `quality`,
+  `network_required`), and the handlers can be assigned directly.
+
 ## 0.1.2
 
 - **Changed:** requires Flutter 3.50.3 (was 3.47).

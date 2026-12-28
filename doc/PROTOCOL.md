@@ -35,7 +35,14 @@ Dart maps word offsets back to the original text.
 
 Request map: `id` (string), `text` (string), `voiceId` (string or null),
 `language` (BCP-47 string or null), `rate` (double, 1.0 = normal, 0.1 to 3.0),
-`pitch` (double, 0.5 to 2.0), `volume` (double, 0.0 to 1.0).
+`pitch` (double, 0.5 to 2.0), `volume` (double, 0.0 to 1.0),
+`languageRequired` (bool: if there turns out to be no voice for `language`,
+fail with `voice_unavailable` rather than read the text with another one; only
+Android can tell).
+
+Unless the app asked for `VoiceFallback.platformDefault` or the voice list is
+empty, a `language` sent without a `voiceId` has an installed voice: its tag
+is that of a voice in the list (`de-DE`) or the beginning of one (`de`).
 
 Voice map: `id`, `name`, `locale` (BCP-47), `quality` (`standard`,
 `enhanced`, `premium`), `gender` (`male`, `female`, `unspecified`),
@@ -49,12 +56,12 @@ Audio map: `respectSilentMode` (bool), `otherAudio` (`duck`, `mix`,
 (list) and `mode`, all as the names of the Dart enums). `backgroundPlayback`
 (bool): if the app has not declared what the platform needs for it, the call
 fails with the error code `background_not_set_up` and a message saying what
-to add.
+to add. `pauseWhenUnplugged` (bool, iOS, macOS and Android).
 Dart sends it once before the first utterance, so Dart's defaults are the
 only defaults that matter.
 
 Errors use these codes: `bad_arguments`, `engine_unavailable`, `unsupported`,
-`background_not_set_up`.
+`background_not_set_up`. In Dart they are in `TtsErrorCodes`.
 
 ## Event channel `fluent_tts/events`
 
@@ -69,7 +76,14 @@ Every event is a map with `type` and `id` (the utterance id).
 | `resume` | | Continued. |
 | `done` | | Finished normally. Terminal. |
 | `cancel` | | Stopped or replaced. Terminal. |
-| `error` | `message` | Failed. Terminal. |
+| `error` | `message`, `code` | Failed. Terminal. |
+
+The `code` of an `error` is `engine_unavailable`, `voice_unavailable`,
+`voice_not_downloaded`, `network`, `output_failed`, `file_failed`,
+`text_too_long` or `synthesis_failed`, which is also what a missing one means.
+
+If the engine goes away while it speaks, a platform tries to start it again
+and continue before it reports `engine_unavailable`.
 
 Dart ignores events whose `id` is not the utterance it is waiting on, so a
 platform may report late on something that was already stopped.

@@ -147,6 +147,10 @@ class SpeechOptions {
   final double volume;
 
   /// A copy with the given fields replaced.
+  ///
+  /// A field that is not given, or given as null, stays as it is. To take
+  /// the voice or the language out, so that the app's language decides again,
+  /// set [clearVoice] or [clearLanguage].
   SpeechOptions copyWith({
     Voice? voice,
     String? language,
@@ -154,10 +158,17 @@ class SpeechOptions {
     double? pitch,
     double? volume,
     VoiceFallback? voiceFallback,
+    bool clearVoice = false,
+    bool clearLanguage = false,
   }) {
+    assert(voice == null || !clearVoice, 'give a voice or clear it, not both');
+    assert(
+      language == null || !clearLanguage,
+      'give a language or clear it, not both',
+    );
     return SpeechOptions(
-      voice: voice ?? this.voice,
-      language: language ?? this.language,
+      voice: clearVoice ? null : voice ?? this.voice,
+      language: clearLanguage ? null : language ?? this.language,
       rate: rate ?? this.rate,
       pitch: pitch ?? this.pitch,
       volume: volume ?? this.volume,
@@ -169,6 +180,11 @@ class SpeechOptions {
   Map<String, Object?> toMap() => {
     'voiceId': voice?.id,
     'language': language ?? voice?.locale,
+    // Whether to fail when the platform turns out not to have the language.
+    'languageRequired':
+        voice == null &&
+        language != null &&
+        voiceFallback != VoiceFallback.platformDefault,
     'rate': rate.clamp(0.1, 3.0).toDouble(),
     'pitch': pitch.clamp(0.5, 2.0).toDouble(),
     'volume': volume.clamp(0.0, 1.0).toDouble(),
@@ -358,6 +374,7 @@ class AudioConfig {
     this.navigationGuidance = false,
     this.iosSession = IosAudioSession.automatic,
     this.backgroundPlayback = false,
+    this.pauseWhenUnplugged = true,
   });
 
   /// Stay quiet when the phone is in silent mode (iOS silent switch, Android
@@ -402,13 +419,22 @@ class AudioConfig {
   /// is the exact text to add. Also turns [mediaControls] on.
   final bool backgroundPlayback;
 
+  /// iOS, macOS and Android. Pause when headphones are unplugged or a
+  /// Bluetooth headset disconnects, so that a text read privately is not
+  /// suddenly read to the whole room. The utterance reports `SpeechPaused`, and
+  /// `resume` continues it on the loudspeaker. Turn it off for short prompts
+  /// that should be heard either way; with [navigationGuidance] on, Android
+  /// never pauses for this.
+  final bool pauseWhenUnplugged;
+
   /// iOS only. An explicit audio session that replaces the one fluent_tts
   /// would choose from [respectSilentMode] and [otherAudio]. Leave it at
   /// [IosAudioSession.automatic] unless you need what those cannot express.
   final IosAudioSession iosSession;
 
   /// A copy with the given settings replaced. `FluentTts.configureAudio`
-  /// uses it to change only the settings it is passed.
+  /// uses it to change only the settings it is passed. [clearMediaTitle]
+  /// takes the title out, so that the beginning of the text is shown again.
   AudioConfig copyWith({
     bool? respectSilentMode,
     OtherAudio? otherAudio,
@@ -419,7 +445,13 @@ class AudioConfig {
     bool? navigationGuidance,
     IosAudioSession? iosSession,
     bool? backgroundPlayback,
+    bool? pauseWhenUnplugged,
+    bool clearMediaTitle = false,
   }) {
+    assert(
+      mediaTitle == null || !clearMediaTitle,
+      'give a media title or clear it, not both',
+    );
     return AudioConfig(
       respectSilentMode: respectSilentMode ?? this.respectSilentMode,
       otherAudio: otherAudio ?? this.otherAudio,
@@ -427,10 +459,11 @@ class AudioConfig {
       showVolumePanelWhenMuted:
           showVolumePanelWhenMuted ?? this.showVolumePanelWhenMuted,
       mediaControls: mediaControls ?? this.mediaControls,
-      mediaTitle: mediaTitle ?? this.mediaTitle,
+      mediaTitle: clearMediaTitle ? null : mediaTitle ?? this.mediaTitle,
       navigationGuidance: navigationGuidance ?? this.navigationGuidance,
       iosSession: iosSession ?? this.iosSession,
       backgroundPlayback: backgroundPlayback ?? this.backgroundPlayback,
+      pauseWhenUnplugged: pauseWhenUnplugged ?? this.pauseWhenUnplugged,
     );
   }
 
@@ -445,6 +478,7 @@ class AudioConfig {
     'navigationGuidance': navigationGuidance,
     'iosSession': iosSession.toMap(),
     'backgroundPlayback': backgroundPlayback,
+    'pauseWhenUnplugged': pauseWhenUnplugged,
   };
 
   @override
@@ -458,7 +492,8 @@ class AudioConfig {
       other.mediaTitle == mediaTitle &&
       other.navigationGuidance == navigationGuidance &&
       other.iosSession == iosSession &&
-      other.backgroundPlayback == backgroundPlayback;
+      other.backgroundPlayback == backgroundPlayback &&
+      other.pauseWhenUnplugged == pauseWhenUnplugged;
 
   @override
   int get hashCode => Object.hash(
@@ -471,7 +506,63 @@ class AudioConfig {
     navigationGuidance,
     iosSession,
     backgroundPlayback,
+    pauseWhenUnplugged,
   );
+}
+
+/// The values of [TtsException.code].
+///
+/// ```dart
+/// try {
+///   await tts.speak(text).done;
+/// } on TtsException catch (error) {
+///   if (error.code == TtsErrorCodes.notAllowed) showTapToListenButton();
+/// }
+/// ```
+abstract final class TtsErrorCodes {
+  /// There is no speech engine, it could not be started, or it stopped
+  /// working and could not be started again.
+  static const String engineUnavailable = 'engine_unavailable';
+
+  /// No voice for the language is installed. The exception is a
+  /// [VoiceUnavailableException].
+  static const String voiceUnavailable = 'voice_unavailable';
+
+  /// The browser does not allow speech yet: the user has to interact with the
+  /// page first, by pressing a button for example.
+  static const String notAllowed = 'not_allowed';
+
+  /// The voice works over the network, and that failed.
+  static const String network = 'network';
+
+  /// The sound could not be played: there is no audio device, or it is busy.
+  static const String outputFailed = 'output_failed';
+
+  /// The audio file could not be written.
+  static const String fileFailed = 'file_failed';
+
+  /// The text is too long for the engine.
+  static const String textTooLong = 'text_too_long';
+
+  /// The engine could not speak the text, for a reason it did not give or
+  /// that none of the other codes describes.
+  static const String synthesisFailed = 'synthesis_failed';
+
+  /// This platform does not offer what was asked for.
+  static const String unsupported = 'unsupported';
+
+  /// fluent_tts has no implementation for this platform.
+  static const String unsupportedPlatform = 'unsupported_platform';
+
+  /// Background reading was asked for, but the app has not declared it. The
+  /// message says what to add.
+  static const String backgroundNotSetUp = 'background_not_set_up';
+
+  /// The platform did not accept the arguments.
+  static const String badArguments = 'bad_arguments';
+
+  /// Anything else.
+  static const String unknown = 'unknown';
 }
 
 /// Thrown, or delivered through [SpeechFailed], when the platform engine
@@ -479,7 +570,7 @@ class AudioConfig {
 class TtsException implements Exception {
   const TtsException(this.code, this.message);
 
-  /// Short machine-readable code, for example `engine_unavailable`.
+  /// Short machine-readable code: one of [TtsErrorCodes].
   final String code;
 
   /// Human-readable description of what went wrong.
