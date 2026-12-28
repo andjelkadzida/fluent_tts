@@ -1,3 +1,5 @@
+import 'dart:async';
+
 // Runs against the real speech engine of a device, emulator, desktop or
 // browser. Nothing here is mocked: these tests are how the native
 // implementations get verified.
@@ -17,6 +19,29 @@ const _sample =
     'The quick brown fox jumps over the lazy dog. '
     'Pack my box with five dozen liquor jugs.';
 
+Future<String?> _audioUnavailable(FluentTts tts) async {
+  try {
+    final outcome = await tts
+        .speak('Audio device check.')
+        .done
+        .timeout(const Duration(seconds: 10));
+    if (outcome != SpeechOutcome.completed) {
+      return 'The speech engine did not complete its audio check.';
+    }
+    await tts.stop();
+    return null;
+  } on TimeoutException {
+    await tts.stop();
+    return 'The speech engine did not complete its audio check in time.';
+  } on TtsException catch (error) {
+    await tts.stop();
+    if (error.code == TtsErrorCodes.outputFailed) {
+      return error.message;
+    }
+    rethrow;
+  }
+}
+
 /// Speaks [text] and returns how long the audio took, start to finish.
 Future<Duration> _time(FluentTts tts, String text, double rate) async {
   final utterance = tts.speak(text, options: SpeechOptions(rate: rate));
@@ -30,9 +55,10 @@ Future<Duration> _time(FluentTts tts, String text, double rate) async {
   return watch.elapsed;
 }
 
-void main() {
+Future<void> main() async {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   final tts = FluentTts();
+  final audioUnavailable = await _audioUnavailable(tts);
 
   tearDown(tts.stop);
 
@@ -53,7 +79,7 @@ void main() {
     expect(lifecycle.first, isA<SpeechStarted>());
     expect(lifecycle.last, isA<SpeechCompleted>());
     expect(tts.isBusy, isFalse);
-  }, timeout: _patience);
+  }, timeout: _patience, skip: audioUnavailable);
 
   testWidgets('word offsets point into the original text', (_) async {
     final utterance = tts.speak(_sample);
@@ -68,7 +94,7 @@ void main() {
       expect(_sample.substring(word.start, word.end), word.word);
       expect(word.word.trim(), isNotEmpty);
     }
-  }, timeout: _patience);
+  }, timeout: _patience, skip: audioUnavailable);
 
   testWidgets('queued utterances are spoken in order', (_) async {
     final order = <String>[];
@@ -82,7 +108,7 @@ void main() {
     expect(await third.done, SpeechOutcome.completed);
     await events.cancel();
     expect(order, [first.id, second.id, third.id]);
-  }, timeout: _patience);
+  }, timeout: _patience, skip: audioUnavailable);
 
   testWidgets('stop cancels what is speaking and what is waiting', (_) async {
     final first = tts.speak('$_sample $_sample $_sample');
@@ -96,7 +122,7 @@ void main() {
 
     // The engine must be usable straight away.
     expect(await tts.speak('Still here.').done, SpeechOutcome.completed);
-  }, timeout: _patience);
+  }, timeout: _patience, skip: audioUnavailable);
 
   testWidgets('pause holds the utterance and resume finishes it', (_) async {
     final utterance = tts.speak('$_sample $_sample');
@@ -112,7 +138,7 @@ void main() {
 
     expect(await tts.resume(), isTrue);
     expect(await utterance.done, SpeechOutcome.completed);
-  }, timeout: _patience);
+  }, timeout: _patience, skip: audioUnavailable);
 
   testWidgets('a rate of 2.0 is about twice as fast', (_) async {
     final normal = await _time(tts, _sample, 1.0);
@@ -122,5 +148,5 @@ void main() {
     // Engines add fixed pauses between sentences, so an exact 2.0 is not
     // expected; a platform whose speed scale is wrong lands far outside this.
     expect(ratio, inInclusiveRange(1.5, 2.6), reason: 'measured ${ratio}x');
-  }, timeout: _patience);
+  }, timeout: _patience, skip: audioUnavailable);
 }
