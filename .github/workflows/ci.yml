@@ -22,8 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: subosito/flutter-action@v2.24.0
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
@@ -50,7 +50,7 @@ jobs:
               printf "### Unit-test line coverage\n\n%.1f%% (%d of %d lines)\n", 100 * hit / total, hit, total
             }
           ' coverage/lcov.info >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7.0.2
+      - uses: actions/upload-artifact@v7
         with:
           name: flutter-unit-coverage
           path: coverage/lcov.info
@@ -61,8 +61,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: subosito/flutter-action@v2.24.0
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.44.0"
           cache: true
@@ -92,13 +92,13 @@ jobs:
             os: macos-latest
             build: flutter build ios --simulator --debug
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-java@v6.3.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         if: matrix.target == 'android'
         with:
           distribution: temurin
           java-version: "17"
-      - uses: subosito/flutter-action@v2.24.0
+      - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.44.0"
           cache: true
@@ -151,8 +151,8 @@ jobs:
             build: flutter build windows --release
             artifact: example/build/windows/x64/runner/Release/
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-java@v6.3.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         if: matrix.target == 'android'
         with:
           distribution: temurin
@@ -165,7 +165,7 @@ jobs:
       - name: Install Windows Flutter setup dependency
         if: matrix.target == 'windows'
         run: choco install unzip --no-progress -y
-      - uses: subosito/flutter-action@v2.24.0
+      - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
@@ -183,7 +183,7 @@ jobs:
         if: matrix.pack
         working-directory: example
         run: ${{ matrix.pack }}
-      - uses: actions/upload-artifact@v7.0.2
+      - uses: actions/upload-artifact@v7
         if: matrix.artifact
         with:
           name: fluent_tts-example-${{ matrix.target }}
@@ -196,8 +196,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: subosito/flutter-action@v2.24.0
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
@@ -210,14 +210,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
             libspeechd-dev speech-dispatcher speech-dispatcher-espeak-ng espeak-ng \
             pulseaudio xvfb
-      - uses: subosito/flutter-action@v2.24.0
+      - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
@@ -249,11 +249,11 @@ jobs:
           - target: windows
             os: windows-latest
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
       - name: Install Windows Flutter setup dependency
         if: matrix.target == 'windows'
         run: choco install unzip --no-progress -y
-      - uses: subosito/flutter-action@v2.24.0
+      - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
@@ -273,8 +273,8 @@ jobs:
     timeout-minutes: 45
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-java@v6.3.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
@@ -283,14 +283,14 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - uses: subosito/flutter-action@v2.24.0
+      - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
       - name: Generate the example's android project
         working-directory: example
         run: flutter create --platforms=android .
-      - uses: reactivecircus/android-emulator-runner@v2.38.0
+      - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           target: google_apis

@@ -38,7 +38,7 @@ jobs:
       new: ${{ steps.version.outputs.new }}
       tag: ${{ steps.version.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -88,7 +88,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
         with:
           # A personal access token is required here: tags pushed with the
           # default GITHUB_TOKEN do not trigger workflows.
@@ -105,4 +105,4 @@ jobs:
     if: github.ref_type == 'tag'
     permissions:
       id-token: write      # lets pub.dev verify the workflow via OIDC
-    uses: dart-lang/setup-dart/.github/workflows/publish.yml@v1.9.0
+    uses: dart-lang/setup-dart/.github/workflows/publish.yml@v1
