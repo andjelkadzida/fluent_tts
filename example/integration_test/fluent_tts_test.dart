@@ -19,24 +19,24 @@ const _sample =
     'The quick brown fox jumps over the lazy dog. '
     'Pack my box with five dozen liquor jugs.';
 
-Future<String?> _audioUnavailable(FluentTts tts) async {
+Future<bool> _audioUnavailable(FluentTts tts) async {
   try {
     final outcome = await tts
         .speak('Audio device check.')
         .done
         .timeout(const Duration(seconds: 10));
     if (outcome != SpeechOutcome.completed) {
-      return 'The speech engine did not complete its audio check.';
+      return true;
     }
     await tts.stop();
-    return null;
+    return false;
   } on TimeoutException {
     await tts.stop();
-    return 'The speech engine did not complete its audio check in time.';
+    return true;
   } on TtsException catch (error) {
     await tts.stop();
     if (error.code == TtsErrorCodes.outputFailed) {
-      return error.message;
+      return true;
     }
     rethrow;
   }
