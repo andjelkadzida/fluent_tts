@@ -1,4 +1,4 @@
-## Unreleased
+## 0.1.3
 
 - Seeking to the end of a text, or changing to a language with no voice, now
   also stops what was being spoken.
