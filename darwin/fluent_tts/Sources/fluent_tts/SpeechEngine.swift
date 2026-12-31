@@ -124,6 +124,11 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked Send
   private var sessionActive = false
   /// True while a phone call or Siri has paused us and we expect to continue.
   private var interrupted = false
+  /// Whether speech pauses when headphones are unplugged.
+  private var pauseWhenUnplugged = true
+  #if os(macOS)
+  private var outputWatcher: OutputWatcher?
+  #endif
 
   // Headset, Bluetooth and system media controls.
   private var mediaControls = false
@@ -137,6 +142,11 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked Send
     NotificationCenter.default.addObserver(
       self, selector: #selector(audioSessionInterrupted(_:)),
       name: AVAudioSession.interruptionNotification, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(audioRouteChanged(_:)),
+      name: AVAudioSession.routeChangeNotification, object: nil)
+    #elseif os(macOS)
+    outputWatcher = OutputWatcher { [weak self] in self?.pauseForUnplug() }
     #endif
   }
 
@@ -228,7 +238,7 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked Send
       } catch {
         sink.failed = true
         sink.file = nil
-        self?.endRender(id, error: error.localizedDescription)
+        self?.endRender(id, error: error.localizedDescription, code: "file_failed")
       }
     }
   }
@@ -278,8 +288,10 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked Send
 
   func configure(
     manageSession: Bool, respectSilentMode: Bool, otherAudio: OtherAudio,
-    customSession: CustomSession?, mediaControls: Bool, mediaTitle: String?
+    customSession: CustomSession?, mediaControls: Bool, mediaTitle: String?,
+    pauseWhenUnplugged: Bool
   ) {
+    self.pauseWhenUnplugged = pauseWhenUnplugged
     self.manageSession = manageSession
     self.respectSilentMode = respectSilentMode
     self.otherAudio = otherAudio
@@ -316,13 +328,13 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked Send
     #endif
   }
 
-  private func endRender(_ id: String, error: String?) {
+  private func endRender(_ id: String, error: String?, code: String = "synthesis_failed") {
     onMain {
       // A render that was stopped has already been reported as cancelled.
       guard let render = self.render, render.id == id else { return }
       self.render = nil
       if let error = error {
-        render.owner?.send(["type": "error", "id": id, "message": error])
+        render.owner?.send(["type": "error", "id": id, "message": error, "code": code])
       } else {
         render.owner?.send(["type": "done", "id": id])
       }
@@ -459,7 +471,31 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked Send
       break
     }
   }
+
+  /// Tells that headphones were unplugged. iOS reports this on another
+  /// thread.
+  @objc private func audioRouteChanged(_ notification: Notification) {
+    guard let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+      AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable,
+      let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey]
+        as? AVAudioSessionRouteDescription,
+      !previous.outputs.contains(where: { $0.portType == .builtInSpeaker })
+    else { return }
+    onMain { self.pauseForUnplug() }
+  }
   #endif
+
+  /// Headphones were unplugged: pause, so that a text read privately is not
+  /// suddenly read to the whole room.
+  private func pauseForUnplug() {
+    guard pauseWhenUnplugged, spoken != nil else { return }
+    if interrupted {
+      // Paused by a call already; do not continue aloud after it.
+      interrupted = false
+    } else if synthesizer.isSpeaking, !synthesizer.isPaused {
+      synthesizer.pauseSpeaking(at: .immediate)
+    }
+  }
 
   // MARK: - Media controls
 
@@ -553,12 +589,29 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked Send
     if let language = request.language {
       let key = "language:" + language
       if let cached = voiceCache[key] { return cached }
-      if let voice = AVSpeechSynthesisVoice(language: language) {
+      if let voice = Self.voice(speaking: language) {
         voiceCache[key] = voice
         return voice
       }
     }
     return nil
+  }
+
+  /// The voice the system prefers for `language`. The system may answer with
+  /// nothing, or with its default voice, for a tag it does not know; then the
+  /// best installed voice of the same language is used instead.
+  private static func voice(speaking language: String) -> AVSpeechSynthesisVoice? {
+    func base(_ tag: String) -> String {
+      let end = tag.firstIndex { $0 == "-" || $0 == "_" } ?? tag.endIndex
+      return tag[..<end].lowercased()
+    }
+    let wanted = base(language)
+    if let voice = AVSpeechSynthesisVoice(language: language), base(voice.language) == wanted {
+      return voice
+    }
+    return AVSpeechSynthesisVoice.speechVoices()
+      .filter { base($0.language) == wanted }
+      .max { $0.quality.rawValue < $1.quality.rawValue }
   }
 
   /// Maps a speed multiplier (1.0 = normal) onto AVSpeechUtterance's 0...1

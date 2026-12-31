@@ -45,6 +45,22 @@ enum MissingVoiceChoice {
 /// It must be below the app widget (`MaterialApp`, `CupertinoApp` or
 /// `WidgetsApp`: anything that provides a `Navigator` and `Localizations`).
 ///
+/// An app that uses a router has no `home` to wrap. There, put it in the app
+/// widget's `builder`, where it stays in place whatever page is shown, and
+/// give it the router's navigator key, because the `builder` is above the
+/// `Navigator` that shows the dialog:
+///
+/// ```dart
+/// final navigatorKey = GlobalKey<NavigatorState>();
+/// final router = GoRouter(navigatorKey: navigatorKey, routes: [...]);
+///
+/// MaterialApp.router(
+///   routerConfig: router,
+///   builder: (context, child) =>
+///       FluentTtsScope(navigatorKey: navigatorKey, child: child!),
+/// );
+/// ```
+///
 /// The dialog is drawn with Flutter's basic widgets, so it works in every
 /// app whatever design library it uses, and follows the device's light or
 /// dark mode. To show the app's own kind of dialog instead, pass
@@ -58,6 +74,7 @@ class FluentTtsScope extends StatefulWidget {
     this.texts,
     this.dialogBuilder,
     this.onChoice,
+    this.navigatorKey,
   });
 
   /// The widget below this one in the tree.
@@ -84,6 +101,10 @@ class FluentTtsScope extends StatefulWidget {
     MissingVoiceChoice choice,
   )?
   onChoice;
+
+  /// The key of the navigator that shows the dialog. Needed only when this
+  /// widget is above it, as in the app widget's `builder`.
+  final GlobalKey<NavigatorState>? navigatorKey;
 
   @override
   State<FluentTtsScope> createState() => _FluentTtsScopeState();
@@ -116,6 +137,7 @@ class _FluentTtsScopeState extends State<FluentTtsScope> {
       texts: widget.texts,
       dialogBuilder: widget.dialogBuilder,
       onChoice: widget.onChoice,
+      navigatorKey: widget.navigatorKey,
       child: widget.child,
     );
   }
@@ -250,6 +272,7 @@ class MissingVoicePrompt extends StatefulWidget {
     this.texts,
     this.dialogBuilder,
     this.onChoice,
+    this.navigatorKey,
   });
 
   /// The widget below this one in the tree.
@@ -267,6 +290,10 @@ class MissingVoicePrompt extends StatefulWidget {
     MissingVoiceChoice choice,
   )?
   onChoice;
+
+  /// The key of the navigator that shows the dialog; see
+  /// [FluentTtsScope.navigatorKey].
+  final GlobalKey<NavigatorState>? navigatorKey;
 
   @override
   State<MissingVoicePrompt> createState() => _MissingVoicePromptState();
@@ -295,14 +322,31 @@ class _MissingVoicePromptState extends State<MissingVoicePrompt> {
     if (error is! VoiceUnavailableException) return;
     if (_showing || !mounted || _dismissed.contains(error.language)) return;
 
+    final dialogContext = widget.navigatorKey?.currentContext ?? context;
+    if (Navigator.maybeOf(dialogContext, rootNavigator: true) == null) {
+      assert(() {
+        debugPrint(
+          'fluent_tts: a voice is missing, but the dialog about it cannot be '
+          'shown because FluentTtsScope is above the Navigator. Pass the '
+          "navigator's key as navigatorKey.",
+        );
+        return true;
+      }());
+      return;
+    }
+
     _showing = true;
-    final choice = await showMissingVoiceDialog(
-      context,
-      error,
-      texts: widget.texts,
-      builder: widget.dialogBuilder,
-    );
-    _showing = false;
+    final MissingVoiceChoice choice;
+    try {
+      choice = await showMissingVoiceDialog(
+        dialogContext,
+        error,
+        texts: widget.texts,
+        builder: widget.dialogBuilder,
+      );
+    } finally {
+      _showing = false;
+    }
     if (choice == MissingVoiceChoice.cancel) _dismissed.add(error.language);
     widget.onChoice?.call(error, choice);
   }
@@ -314,10 +358,8 @@ class _MissingVoicePromptState extends State<MissingVoicePrompt> {
 /// Builds the missing-voice dialog in the app's own style. Its buttons close
 /// it with `Navigator.of(context).pop(choice)`, where `choice` is a
 /// [MissingVoiceChoice]; see [showMissingVoiceDialog] for an example.
-typedef MissingVoiceDialogBuilder = Widget Function(
-  BuildContext context,
-  MissingVoiceDialogContent content,
-);
+typedef MissingVoiceDialogBuilder =
+    Widget Function(BuildContext context, MissingVoiceDialogContent content);
 
 /// The finished words of the missing-voice dialog, for a
 /// [MissingVoiceDialogBuilder].

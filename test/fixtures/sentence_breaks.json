@@ -142,5 +142,131 @@
       3,
       8
     ]
+  },
+  {
+    "name": "closing quote",
+    "text": "He said \"Hello.\" Then he left.",
+    "starts": [
+      0,
+      17
+    ]
+  },
+  {
+    "name": "closing quote, sentence goes on",
+    "text": "\"Stop!\" she said. He ran.",
+    "starts": [
+      0,
+      18
+    ]
+  },
+  {
+    "name": "closing quote after a question",
+    "text": "„Gde si?“ Petar je ćutao.",
+    "starts": [
+      0,
+      10
+    ]
+  },
+  {
+    "name": "Serbian closing quote",
+    "text": "Rekao je: „Zdravo.” Onda je otišao.",
+    "starts": [
+      0,
+      20
+    ]
+  },
+  {
+    "name": "closing bracket",
+    "text": "It worked (mostly.) We shipped it.",
+    "starts": [
+      0,
+      20
+    ]
+  },
+  {
+    "name": "capital before a closing quote",
+    "text": "He chose \"Plan B.\" Nobody minded.",
+    "starts": [
+      0,
+      19
+    ]
+  },
+  {
+    "name": "single quotes and guillemets",
+    "text": "'Yes.' «Oui.» Fini.",
+    "starts": [
+      0,
+      7,
+      14
+    ]
+  },
+  {
+    "name": "apostrophe is not an end",
+    "text": "It is Ana's. Give it back.",
+    "starts": [
+      0,
+      13
+    ]
+  },
+  {
+    "name": "German date",
+    "text": "Am 3. Oktober feiern wir. Danach nicht.",
+    "starts": [
+      0,
+      26
+    ]
+  },
+  {
+    "name": "number before a word",
+    "text": "Er ist 12. Danach kam sie.",
+    "starts": [
+      0,
+      11
+    ]
+  },
+  {
+    "name": "Hindi",
+    "text": "यह पहला वाक्य है। यह दूसरा है। यह तीसरा है।",
+    "starts": [
+      0,
+      18,
+      31
+    ]
+  },
+  {
+    "name": "Urdu",
+    "text": "یہ پہلا جملہ ہے۔ یہ دوسرا ہے۔",
+    "starts": [
+      0,
+      17
+    ]
+  },
+  {
+    "name": "Arabic question",
+    "text": "كيف حالك؟ أنا بخير. شكرا؟ نعم.",
+    "starts": [
+      0,
+      10,
+      20,
+      26
+    ]
+  },
+  {
+    "name": "Chinese closing quote",
+    "text": "他说：「你好。」然后走了。再见。",
+    "starts": [
+      0,
+      8,
+      13
+    ]
+  },
+  {
+    "name": "Chinese opening quote",
+    "text": "你好。“再见。”好。",
+    "starts": [
+      0,
+      3,
+      8
+    ]
   }
 ]

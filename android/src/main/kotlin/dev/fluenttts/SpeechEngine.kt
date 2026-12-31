@@ -1,7 +1,9 @@
 package dev.fluenttts
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -31,6 +33,8 @@ internal class SpeechRequest(
     val text: String,
     val voiceId: String?,
     val language: String?,
+    /** Fail rather than let a voice of another language read the text. */
+    val languageRequired: Boolean,
     val rate: Float,
     val pitch: Float,
     val volume: Float,
@@ -78,6 +82,15 @@ internal class SpeechEngine private constructor(private val context: Context) {
          *  few words rather than skipping some. */
         private const val SLOW_CHARS_PER_SECOND = 10.0
 
+        /** How often [watchdog] looks whether TextToSpeech is still at work. */
+        private const val WATCHDOG_MS = 2000L
+
+        /** Looks in a row that find it idle before it is taken for dead. */
+        private const val IDLE_CHECKS = 2
+
+        /** How often the engine is started again for the sake of one utterance. */
+        private const val MAX_RESTARTS = 2
+
         @Volatile
         private var instance: SpeechEngine? = null
 
@@ -105,11 +118,17 @@ internal class SpeechEngine private constructor(private val context: Context) {
         /** When audio of the current chunk started (uptime ms), 0 if it has not. */
         var chunkStartedAt = 0L
 
+        /** When the watchdog last found TextToSpeech speaking. */
+        var aliveAt = 0L
+
         /** Id of the live hand-off; callbacks carrying any other id are stale. */
         var engineId: String? = null
         var handOffs = 0
         var started = false
         var mutedChecked = false
+
+        /** How often the engine was started again for this utterance. */
+        var restarts = 0
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -182,6 +201,12 @@ internal class SpeechEngine private constructor(private val context: Context) {
 
     /** True while a phone call or another app has paused us and we expect to continue. */
     private var pausedByFocusLoss = false
+
+    /** Whether speech pauses when headphones are unplugged. */
+    private var pauseWhenUnplugged = true
+
+    /** Registered while there is speech that unplugging could pause. */
+    private var unplugReceiver: BroadcastReceiver? = null
 
     /** Package of the TextToSpeech engine to use; null for the system default. */
     private var enginePackage: String? = null
@@ -293,8 +318,10 @@ internal class SpeechEngine private constructor(private val context: Context) {
         mediaTitle: String?,
         navigationGuidance: Boolean,
         backgroundPlayback: Boolean,
+        pauseWhenUnplugged: Boolean,
     ) {
         this.backgroundPlayback = backgroundPlayback
+        this.pauseWhenUnplugged = pauseWhenUnplugged
         if (navigationGuidance != this.navigationGuidance) {
             this.navigationGuidance = navigationGuidance
             audioAttributes = buildAudioAttributes()
@@ -385,7 +412,7 @@ internal class SpeechEngine private constructor(private val context: Context) {
         val session = Session(request)
         current = session
         updateAudioFocus()
-        dispatch(session)
+        dispatchWhenReady(session)
     }
 
     /** Gives the turn to the Flutter engine that has waited longest. */
@@ -455,7 +482,7 @@ internal class SpeechEngine private constructor(private val context: Context) {
         pausedByFocusLoss = false
         updateAudioFocus()
         emit(session, "resume")
-        dispatch(session)
+        dispatchWhenReady(session)
         return true
     }
 
@@ -483,23 +510,36 @@ internal class SpeechEngine private constructor(private val context: Context) {
      * Switches to the engine in [packageName]. Everything in progress or
      * waiting is cancelled. [callback] receives whether the engine started;
      * if it did not, the previous engine is used again from the next call.
+     *
+     * TextToSpeech does not say when an engine is not installed: it starts
+     * the default one instead and reports success. So that is checked first.
      */
     fun setEngine(packageName: String, callback: (Boolean) -> Unit) {
-        if (ready && packageName == enginePackage) {
-            callback(true)
-            return
-        }
-        val previous = enginePackage
         val dropped = waitingRequests.toList()
         waitingRequests.clear()
         dropped.forEach { emit(it, "cancel") }
         stopCurrent()
+        if (ready && packageName == enginePackage) {
+            callback(true)
+            return
+        }
+        if (!isEngineInstalled(packageName)) {
+            callback(false)
+            return
+        }
+        val previous = enginePackage
         closeEngine()
         enginePackage = packageName
         whenReady { ok ->
             if (!ok) enginePackage = previous
             callback(ok)
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isEngineInstalled(packageName: String): Boolean {
+        val service = Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE).setPackage(packageName)
+        return context.packageManager.queryIntentServices(service, 0).isNotEmpty()
     }
 
     /**
@@ -557,12 +597,78 @@ internal class SpeechEngine private constructor(private val context: Context) {
 
     // region One utterance
 
+    /** Like [dispatch], but waits for TextToSpeech if it is still starting. */
+    private fun dispatchWhenReady(session: Session) {
+        if (ready) {
+            dispatch(session)
+            return
+        }
+        // Pausing or stopping clears this id, which makes the wait void.
+        val wait = "${session.request.id}#${++session.handOffs}"
+        session.engineId = wait
+        whenReady { ok ->
+            if (current !== session || session.engineId != wait) return@whenReady
+            if (ok) {
+                dispatch(session)
+            } else {
+                finish(session, "error", "The speech engine could not be started.", "engine_unavailable")
+            }
+        }
+    }
+
+    /**
+     * Connects to the speech engine afresh and continues [session] from where
+     * it was. For when the engine's process has died: Android then neither
+     * reports the end of the utterance nor accepts another one. Returns false
+     * if that has been tried often enough for this utterance.
+     */
+    private fun restartEngine(session: Session): Boolean {
+        if (session.restarts >= MAX_RESTARTS) return false
+        session.restarts++
+        // Noticing the death took a few seconds in which nothing was said, so
+        // the position is worked out for when the engine was last seen alive.
+        if (session.request.filePath == null) {
+            session.offset = resumePoint(session, until = session.aliveAt)
+        }
+        closeEngine()
+        dispatchWhenReady(session)
+        return true
+    }
+
+    /** Consecutive looks of [watchdog] that found TextToSpeech idle. */
+    private var idleChecks = 0
+
+    /** Notices that the engine has died while it should be speaking. */
+    private val watchdog = object : Runnable {
+        override fun run() {
+            val session = current ?: return
+            val engine = tts ?: return
+            if (paused || !ready) return
+            if (engine.isSpeaking) {
+                idleChecks = 0
+                session.aliveAt = SystemClock.uptimeMillis()
+            } else if (++idleChecks >= IDLE_CHECKS) {
+                if (!restartEngine(session)) {
+                    finish(session, "error", "The speech engine stopped working.", "engine_unavailable")
+                }
+                return
+            }
+            main.postDelayed(this, WATCHDOG_MS)
+        }
+    }
+
+    private fun startWatchdog() {
+        idleChecks = 0
+        main.removeCallbacks(watchdog)
+        main.postDelayed(watchdog, WATCHDOG_MS)
+    }
+
     /** Hands the next chunk of [session] to TextToSpeech. */
     private fun dispatch(session: Session) {
         val request = session.request
         val engine = tts
         if (engine == null) {
-            finish(session, "error", "The speech engine is not running.")
+            finish(session, "error", "The speech engine is not running.", "engine_unavailable")
             return
         }
         val engineId = "${request.id}#${++session.handOffs}"
@@ -570,7 +676,19 @@ internal class SpeechEngine private constructor(private val context: Context) {
         session.wordsInChunk = false
         session.chunkStartedAt = 0L
         warnIfMuted(session)
-        applyVoice(engine, request)
+        if (!applyVoice(engine, request)) {
+            // An engine whose process has died answers like one that does not
+            // know the language; stop() tells the two apart.
+            if (engine.stop() == TextToSpeech.SUCCESS) {
+                finish(
+                    session, "error", "The speech engine has no voice for ${request.language}.",
+                    "voice_unavailable",
+                )
+            } else if (!restartEngine(session)) {
+                finish(session, "error", "The speech engine stopped working.", "engine_unavailable")
+            }
+            return
+        }
         val rate = request.rate.coerceIn(0.1f, 3.0f)
         if (rate != appliedRate) {
             engine.setSpeechRate(rate)
@@ -594,7 +712,10 @@ internal class SpeechEngine private constructor(private val context: Context) {
         val text = request.text
         val status = if (request.filePath != null) {
             if (text.length > maxInputLength) {
-                finish(session, "error", "Text is too long to synthesize to a single file.")
+                finish(
+                    session, "error", "Text is too long to synthesize to a single file.",
+                    "text_too_long",
+                )
                 return
             }
             session.chunkEnd = text.length
@@ -608,8 +729,10 @@ internal class SpeechEngine private constructor(private val context: Context) {
                 else text.subSequence(session.offset, session.chunkEnd)
             engine.speak(chunk, TextToSpeech.QUEUE_FLUSH, params, engineId)
         }
-        if (status != TextToSpeech.SUCCESS) {
-            finish(session, "error", "The speech engine rejected the text.")
+        if (status == TextToSpeech.SUCCESS) {
+            startWatchdog()
+        } else if (!restartEngine(session)) {
+            finish(session, "error", "The speech engine rejected the text.", "synthesis_failed")
         }
     }
 
@@ -639,14 +762,14 @@ internal class SpeechEngine private constructor(private val context: Context) {
         return end
     }
 
-    /** Where to continue [session] after a pause that happens now. */
-    private fun resumePoint(session: Session): Int {
+    /** Where to continue [session], which was spoken until [until]. */
+    private fun resumePoint(session: Session, until: Long = SystemClock.uptimeMillis()): Int {
         if (session.wordsInChunk) return session.lastWordStart
         // TextToSpeech has not said where it is. Estimate it from the clock,
         // on the slow side, and go back to the start of that sentence.
         val startedAt = session.chunkStartedAt
         if (startedAt == 0L) return session.offset
-        val seconds = (SystemClock.uptimeMillis() - startedAt) / 1000.0
+        val seconds = maxOf(0L, until - startedAt) / 1000.0
         val rate = session.request.rate.coerceIn(0.1f, 3.0f)
         val spoken = (seconds * SLOW_CHARS_PER_SECOND * rate).toInt()
         val estimate = minOf(session.offset + spoken, session.chunkEnd - 1)
@@ -672,36 +795,54 @@ internal class SpeechEngine private constructor(private val context: Context) {
         return loaded
     }
 
-    private fun applyVoice(engine: TextToSpeech, request: SpeechRequest) {
+    /**
+     * Makes [engine] speak with the voice or language of [request]. Returns
+     * false if it does not have the language and the request insists on it.
+     */
+    private fun applyVoice(engine: TextToSpeech, request: SpeechRequest): Boolean {
         val key = when {
             request.voiceId != null -> "v:${request.voiceId}/${request.language}"
             request.language != null -> "l:${request.language}"
             else -> "default"
         }
-        if (key == appliedVoiceKey) return
+        if (key == appliedVoiceKey) return true
+        appliedVoiceKey = null // until it has worked
         try {
             val named = request.voiceId?.let { voices(engine)[it] }
-            when {
-                named != null -> engine.voice = named
-                request.language != null ->
-                    engine.language = Locale.forLanguageTag(request.language)
-                else -> engine.defaultVoice?.let { engine.voice = it }
+            if (named != null) {
+                engine.voice = named
+            } else if (request.language != null) {
+                val answer = engine.setLanguage(Locale.forLanguageTag(request.language))
+                if (answer < TextToSpeech.LANG_AVAILABLE) {
+                    if (request.languageRequired) return false
+                    // Not the voice of whatever was spoken before this.
+                    engine.defaultVoice?.let { engine.voice = it }
+                    return true
+                }
+            } else {
+                engine.defaultVoice?.let { engine.voice = it }
             }
             appliedVoiceKey = key
         } catch (_: Exception) {
-            appliedVoiceKey = null // speak with whatever is set, retry next time
+            // Speak with whatever is set, and try again next time.
         }
+        return true
     }
 
     /** Ends [session] with [type], if it is still the one in hand. */
-    private fun finish(session: Session, type: String, message: String? = null) {
+    private fun finish(
+        session: Session,
+        type: String,
+        message: String? = null,
+        code: String? = null,
+    ) {
         if (current !== session) return
         session.engineId = null
         current = null
         paused = false
         pausedByFocusLoss = false
         updateAudioFocus()
-        emit(session, type, message = message)
+        emit(session, type, message = message, code = code)
         startWaiting()
     }
 
@@ -751,6 +892,44 @@ internal class SpeechEngine private constructor(private val context: Context) {
         }
         updateMediaSession()
         updateBackgroundService()
+        updateUnplugReceiver()
+    }
+
+    /**
+     * Listens for headphones being unplugged while something is spoken, so
+     * that a text read privately is not suddenly read to the whole room.
+     * Navigation prompts carry on: they are needed on the loudspeaker too.
+     */
+    private fun updateUnplugReceiver() {
+        val session = current
+        val wanted = pauseWhenUnplugged && !navigationGuidance && session != null &&
+            session.request.filePath == null && (!paused || pausedByFocusLoss)
+        val registered = unplugReceiver
+        if (wanted && registered == null) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) = onUnplugged()
+            }
+            val unplugged = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(receiver, unplugged, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                context.registerReceiver(receiver, unplugged)
+            }
+            unplugReceiver = receiver
+        } else if (!wanted && registered != null) {
+            context.unregisterReceiver(registered)
+            unplugReceiver = null
+        }
+    }
+
+    private fun onUnplugged() {
+        if (pausedByFocusLoss) {
+            // Paused by a call already; do not continue aloud after it.
+            pausedByFocusLoss = false
+            updateAudioFocus()
+        } else {
+            pause(byFocusLoss = false)
+        }
     }
 
     /**
@@ -917,11 +1096,18 @@ internal class SpeechEngine private constructor(private val context: Context) {
 
         @Deprecated("Deprecated in Java")
         override fun onError(utteranceId: String?) = onEngine(utteranceId) { session ->
-            finish(session, "error", "The speech engine failed.")
+            finish(session, "error", "The speech engine failed.", "synthesis_failed")
         }
 
         override fun onError(utteranceId: String?, errorCode: Int) = onEngine(utteranceId) { session ->
-            finish(session, "error", "The speech engine failed (code $errorCode).")
+            val code = when (errorCode) {
+                TextToSpeech.ERROR_NETWORK, TextToSpeech.ERROR_NETWORK_TIMEOUT -> "network"
+                TextToSpeech.ERROR_OUTPUT -> "output_failed"
+                TextToSpeech.ERROR_SERVICE -> "engine_unavailable"
+                TextToSpeech.ERROR_NOT_INSTALLED_YET -> "voice_not_downloaded"
+                else -> "synthesis_failed"
+            }
+            finish(session, "error", "The speech engine failed (code $errorCode).", code)
         }
 
         // Stops are always initiated by this class, which has already
@@ -952,8 +1138,9 @@ internal class SpeechEngine private constructor(private val context: Context) {
         start: Int? = null,
         end: Int? = null,
         message: String? = null,
+        code: String? = null,
     ) {
-        emit(session.request, type, start, end, message)
+        emit(session.request, type, start, end, message, code)
     }
 
     private fun emit(
@@ -962,13 +1149,15 @@ internal class SpeechEngine private constructor(private val context: Context) {
         start: Int? = null,
         end: Int? = null,
         message: String? = null,
+        code: String? = null,
     ) {
-        val event = HashMap<String, Any?>(5)
+        val event = HashMap<String, Any?>(6)
         event["type"] = type
         event["id"] = request.id
         if (start != null) event["start"] = start
         if (end != null) event["end"] = end
         if (message != null) event["message"] = message
+        if (code != null) event["code"] = code
         request.owner.onSpeechEvent(event)
     }
 

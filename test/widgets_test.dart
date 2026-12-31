@@ -152,6 +152,81 @@ void main() {
       expect(find.text('Voice not installed'), findsNothing);
     });
 
+    testWidgets('speaks once the user has installed the voice', (tester) async {
+      fake.installed = const [english];
+      await tester.pumpWidget(
+        app(const FluentTtsScope(language: 'fr-FR', child: Text('app'))),
+      );
+      FluentTts().speak('Bonjour');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open voice settings'));
+      await tester.pumpAndSettle();
+      expect(fake.requests, isEmpty);
+
+      // The user installs it, comes back and tries again.
+      fake.installed = const [
+        english,
+        Voice(id: 'amelie', name: 'Amélie', locale: 'fr-FR'),
+      ];
+      FluentTts().speak('Bonjour');
+      await tester.pumpAndSettle();
+      expect(find.text('Voice not installed'), findsNothing);
+      expect(fake.requests.single.text, 'Bonjour');
+    });
+
+    // An app with a router wraps its pages in the app widget's `builder`,
+    // which is above the Navigator.
+    Widget routerApp({
+      required GlobalKey<NavigatorState> navigatorKey,
+      required GlobalKey<NavigatorState>? keyForScope,
+    }) => WidgetsApp(
+      color: const Color(0xFF000000),
+      navigatorKey: navigatorKey,
+      pageRouteBuilder: <T>(RouteSettings settings, WidgetBuilder builder) =>
+          PageRouteBuilder<T>(
+            settings: settings,
+            pageBuilder: (context, _, _) => builder(context),
+          ),
+      home: const Text('app'),
+      builder: (context, child) => FluentTtsScope(
+        language: 'fr-FR',
+        navigatorKey: keyForScope,
+        child: child!,
+      ),
+    );
+
+    testWidgets('shows the dialog from above the navigator', (tester) async {
+      fake.installed = const [english];
+      final key = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(routerApp(navigatorKey: key, keyForScope: key));
+      expect(FluentTts().language, 'fr-FR');
+
+      // Also after the first page has been replaced.
+      key.currentState!.pushReplacement(
+        PageRouteBuilder<void>(pageBuilder: (_, _, _) => const Text('next')),
+      );
+      await tester.pumpAndSettle();
+      FluentTts().speak('Bonjour');
+      await tester.pumpAndSettle();
+      expect(find.text('Voice not installed'), findsOneWidget);
+
+      await tester.tap(find.text('Open voice settings'));
+      await tester.pumpAndSettle();
+      expect(fake.log, contains('openVoiceSettings'));
+      expect(find.text('Voice not installed'), findsNothing);
+    });
+
+    testWidgets('without the key it reports the failure only', (tester) async {
+      fake.installed = const [english];
+      final key = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(routerApp(navigatorKey: key, keyForScope: null));
+      final utterance = FluentTts().speak('Bonjour');
+      await tester.pumpAndSettle();
+      expect(utterance.isFinished, isTrue);
+      expect(find.text('Voice not installed'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('follows the language the app is displayed in', (tester) async {
       await tester.pumpWidget(app(const FluentTtsScope(child: Text('app'))));
       // An app with no locales of its own is in American English.

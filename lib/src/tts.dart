@@ -9,12 +9,25 @@ import 'platform.dart';
 import 'text_chunks.dart';
 import 'transliteration.dart';
 
+/// Finds the sentences of [text]: returns the offset each one starts at.
+///
+/// [language] is the tag the text is spoken in, or null if none was given.
+/// See [FluentTts.sentenceSplitter].
+typedef SentenceSplitter = List<int> Function(String text, String? language);
+
 /// A piece of text that was handed to [FluentTts].
 ///
 /// Returned synchronously by [FluentTts.speak], so listeners can be attached
 /// before the first event arrives.
 class Utterance {
-  Utterance._(this.id, this.text, this._options, this._filePath, this.silence) {
+  Utterance._(
+    this.id,
+    this._number,
+    this.text,
+    this._options,
+    this._filePath,
+    this.silence,
+  ) {
     // A failure nobody awaits must not become an unhandled async error.
     // Anyone who does await [done] still receives it.
     _completer.future.ignore();
@@ -22,6 +35,10 @@ class Utterance {
 
   /// Unique id, also carried by every [SpeechEvent] of this utterance.
   final String id;
+
+  /// Counts up in the order utterances are made; tells whether the voice list
+  /// was read before or after this one (see [FluentTts._voicesReadAt]).
+  final int _number;
 
   /// The text being spoken. Empty for a [silence].
   final String text;
@@ -65,6 +82,9 @@ class Utterance {
   // segment can be told apart and dropped.
   int _offset = 0;
   int _segment = 0;
+
+  /// The last segment handed to the platform, or 0 if none has been.
+  int _sentSegment = 0;
   bool _started = false;
 
   /// Its options were changed while it was paused: resuming has to send it
@@ -77,6 +97,11 @@ class Utterance {
 
   /// Whether the voice for [SpeechOptions.language] has been looked up.
   bool _voiceResolved = false;
+
+  /// The tag of an installed voice to ask the platform for, when none is
+  /// installed for exactly [SpeechOptions.language]: `de-DE` for `de-AT`.
+  /// Null when the platform is given the language as it is.
+  String? _voiceLanguage;
 
   /// Set when the current segment was converted before being sent.
   Transliteration? _spokenAs;
@@ -253,6 +278,22 @@ class FluentTts {
   /// an app whose speed slider calls `changeRate` has nothing to store.
   SpeechOptions defaults = const SpeechOptions();
 
+  /// Decides where sentences start for [nextSentence] and
+  /// [previousSentence]. Null, the default, uses the built-in rules.
+  ///
+  /// Those know the sentence marks of many scripts, closing quotes, dates,
+  /// titles and initials, but no list of rules fits every text. Set this for
+  /// texts whose sentences the app knows better, because they come with
+  /// markup for example, or to use a segmentation library:
+  ///
+  /// ```dart
+  /// tts.sentenceSplitter = (text, language) => mySentenceOffsets(text);
+  /// ```
+  ///
+  /// Where a platform cuts a long text into pieces to speak it, which cannot
+  /// be heard, it goes by the built-in rules either way.
+  SentenceSplitter? sentenceSplitter;
+
   /// Whether to open the system's voice settings by itself, without asking,
   /// when an utterance needs a voice that is not installed and there is no
   /// related voice to offer. Off by default: the user should get a button to
@@ -340,6 +381,10 @@ class FluentTts {
       StreamController<SpeechEvent>.broadcast();
   StreamSubscription<PlatformEvent>? _platformEvents;
   Future<List<Voice>>? _voices;
+
+  /// [_nextId] when the voice list was last read. Utterances numbered from
+  /// here on were made after that, so for them the list may be out of date.
+  int _voicesReadAt = 0;
   AudioConfig _audio = const AudioConfig();
   bool _audioSent = false;
   bool _paused = false;
@@ -380,7 +425,9 @@ class FluentTts {
   /// [startAt] skips the beginning: speech starts at that offset in [text],
   /// and word offsets still refer to the whole text.
   ///
-  /// If [SpeechOptions.language] is set and no voice for it is installed,
+  /// If [SpeechOptions.language] is set, a voice of that language speaks,
+  /// from another region if need be: German for Austria is read by a voice
+  /// for Germany. If no voice for the language is installed,
   /// [SpeechOptions.voiceFallback] decides what happens. By default a voice
   /// of a related language (Montenegrin, Bosnian or Croatian for Serbian,
   /// and so on within that family) reads it if one is installed. Otherwise the
@@ -475,7 +522,10 @@ class FluentTts {
       _emit(utterance, SpeechPaused(utterance.id));
       return true;
     }
-    if (utterance._isSpeech && !utterance._started) {
+    // Nothing for the platform to pause yet: it has not started, or what it is
+    // to say next is still being prepared (a voice looked up, say).
+    if (utterance._isSpeech &&
+        (!utterance._started || utterance._sentSegment != utterance._segment)) {
       // The engine has nothing to pause yet, and some refuse and then start
       // speaking anyway. Take the utterance back; resume() sends it again.
       utterance._held = true;
@@ -541,7 +591,7 @@ class FluentTts {
   bool nextSentence() {
     final utterance = _speaking;
     if (utterance == null) return false;
-    for (final start in sentenceStarts(utterance.text)) {
+    for (final start in _sentenceStarts(utterance)) {
       if (start > utterance._position) {
         _restart(utterance, start);
         return true;
@@ -559,7 +609,7 @@ class FluentTts {
     if (utterance == null) return false;
     var currentStart = 0;
     var previousStart = 0;
-    for (final start in sentenceStarts(utterance.text)) {
+    for (final start in _sentenceStarts(utterance)) {
       if (start > utterance._position) break;
       previousStart = currentStart;
       currentStart = start;
@@ -570,6 +620,21 @@ class FluentTts {
       intoSentence > _restartSentenceAfter ? currentStart : previousStart,
     );
     return true;
+  }
+
+  /// Where the sentences of [utterance] start, in order.
+  List<int> _sentenceStarts(Utterance utterance) {
+    final text = utterance.text;
+    final splitter = sentenceSplitter;
+    if (splitter == null) return sentenceStarts(text);
+    final options = utterance._options;
+    return [
+      for (final start in splitter(
+        text,
+        options.language ?? options.voice?.locale,
+      ))
+        if (start >= 0 && start < text.length) start,
+    ]..sort();
   }
 
   /// Applies [options] to the utterance being spoken without starting it
@@ -589,6 +654,7 @@ class FluentTts {
     if (utterance == null) return false;
     utterance._options = _inAppLanguage(options);
     utterance._voiceResolved = false;
+    utterance._voiceLanguage = null;
     utterance._substituteVoice = null;
     utterance._transliterated = false;
     _reapply(utterance);
@@ -686,8 +752,10 @@ class FluentTts {
   /// Voices installed on the device, best quality first within a locale.
   ///
   /// Pass [language] (`en` or `en-US`) to filter. The list is read from the
-  /// platform once and then reused; pass [refresh] to read it again, for
-  /// example after the user installed a voice in the system settings. The
+  /// platform once and then reused, unless it was empty: some browsers take a
+  /// while to load their voices. Pass [refresh] to read it again, for example
+  /// to show a voice the user has just installed in the system settings.
+  /// [speak] reads it again by itself before it reports a missing voice. The
   /// returned list cannot be modified.
   ///
   /// Voices the engine offers but has not downloaded yet (Android) cannot
@@ -698,6 +766,7 @@ class FluentTts {
     bool refresh = false,
     bool includeNotInstalled = false,
   }) async {
+    if (refresh) _settingsOpenedFor.clear();
     final all = await _allVoices(refresh: refresh);
     if (language == null && includeNotInstalled) return all;
     return List<Voice>.unmodifiable(
@@ -711,16 +780,17 @@ class FluentTts {
 
   /// Every voice the platform reports, installed or not, sorted.
   Future<List<Voice>> _allVoices({bool refresh = false}) {
-    if (refresh) {
-      _voices = null;
-      _settingsOpenedFor.clear();
-    }
+    if (refresh) _voices = null;
     return _voices ??= _loadVoices(refresh);
   }
 
   Future<List<Voice>> _loadVoices(bool refresh) async {
+    _voicesReadAt = _nextId;
     try {
       final voices = await _platform.voices(refresh: refresh);
+      // An empty list may only mean that the voices are not there yet, so it
+      // is not kept: the next lookup asks again.
+      if (voices.isEmpty) _voices = null;
       return List<Voice>.unmodifiable(
         voices.toList()..sort((a, b) {
           final byLocale = a.locale.compareTo(b.locale);
@@ -767,6 +837,7 @@ class FluentTts {
   /// be in another language. Among the installed voices of the language, the
   /// one the system prefers is returned where the platform says which that
   /// is (Apple platforms keep one per language), and otherwise the best one.
+  /// A voice for the region that was asked for comes before the others.
   /// When the language has no voice but a related language has (see
   /// [relatedLanguages]), that voice is returned, because it is the one that
   /// would speak. Null if nothing suitable is installed.
@@ -775,26 +846,65 @@ class FluentTts {
   /// to go by but the system's own choice, which is then returned.
   Future<Voice?> defaultVoice({String? language}) async {
     final wanted = language ?? this.language;
-    var candidates = await voices(language: wanted);
-    if (candidates.isEmpty && wanted != null) {
-      // `sr-Latn-RS` has no voice listed under that exact tag; `sr` has.
-      final base = _baseLanguage(wanted);
-      candidates = await voices(language: base);
-      if (candidates.isEmpty) {
-        final all = await voices();
-        for (final other in relatedLanguages[base] ?? const <String>[]) {
-          for (final voice in all) {
-            if (voice.speaks(other)) return voice;
-          }
-        }
-        return null;
+    final installed = await voices();
+    if (wanted == null) {
+      final id = await _platform.defaultVoiceId();
+      for (final voice in installed) {
+        if (voice.id == id) return voice;
+      }
+      return installed.isEmpty ? null : installed.first;
+    }
+    final base = _baseLanguage(wanted);
+    final own = _installedFor(base, installed);
+    if (own.isNotEmpty) return _bestVoice(wanted, own);
+    final related = _relatedVoices(base, installed);
+    return related.isEmpty ? null : related.first;
+  }
+
+  /// The installed voices among [all] that speak [base], in any region.
+  static List<Voice> _installedFor(String base, List<Voice> all) => [
+    for (final voice in all)
+      if (voice.installed && voice.speaks(base)) voice,
+  ];
+
+  /// The installed voices among [all] of languages related to [base], in the
+  /// order they are tried.
+  List<Voice> _relatedVoices(String base, List<Voice> all) => [
+    for (final other in relatedLanguages[base] ?? const <String>[])
+      ..._installedFor(other, all),
+  ];
+
+  /// Which of [voices] suits [language] best. They all speak it and there is
+  /// at least one, but possibly none for its region.
+  ///
+  /// Voices listed under the very tag come first, then those of the same
+  /// region (`bs-Latn-BA` for `bs-BA`), then all of them. Among equals it is
+  /// the one the system prefers, if it says, and otherwise the best quality.
+  Future<Voice> _bestVoice(String language, List<Voice> voices) async {
+    final region = _region(language);
+    var suitable = [
+      for (final voice in voices)
+        if (voice.speaks(language)) voice,
+    ];
+    if (suitable.isEmpty && region != null) {
+      suitable = [
+        for (final voice in voices)
+          if (_region(voice.locale) == region) voice,
+      ];
+    }
+    if (suitable.isEmpty) suitable = voices;
+
+    if (suitable.length > 1) {
+      final preferred = await _platform.defaultVoiceId(
+        language: language.replaceAll('_', '-'),
+      );
+      for (final voice in suitable) {
+        if (voice.id == preferred) return voice;
       }
     }
-    final id = await _platform.defaultVoiceId(language: wanted);
-    for (final voice in candidates) {
-      if (voice.id == id) return voice;
-    }
-    return candidates.isEmpty ? null : candidates.first;
+    return suitable.reduce(
+      (best, voice) => voice.quality.index > best.quality.index ? voice : best,
+    );
   }
 
   /// Takes the user to where voices are installed: the speech engine's
@@ -802,8 +912,11 @@ class FluentTts {
   /// (Spoken Content) on macOS, and Speech settings on Windows.
   ///
   /// Returns whether a screen was opened. It cannot be on iOS, web and Linux
-  /// (see [canOpenVoiceSettings]); show [voiceInstallHint] there. Call
-  /// `voices(refresh: true)` when the user comes back.
+  /// (see [canOpenVoiceSettings]); show [voiceInstallHint] there.
+  ///
+  /// Once the user has installed the voice, the next [speak] that needs it
+  /// finds it. An app that shows a list of voices calls
+  /// `voices(refresh: true)` to update that list.
   Future<bool> openVoiceSettings() => _platform.openVoiceSettings();
 
   /// The speech engines installed on an Android device. Empty elsewhere.
@@ -811,7 +924,8 @@ class FluentTts {
 
   /// Switches Android to the speech engine with [id] (see [engines]).
   /// Whatever is being spoken is cancelled, and the voice list changes.
-  /// Returns false on other platforms or if the engine could not be used.
+  /// Returns false on other platforms, if no such engine is installed or if
+  /// it could not be started; the engine in use then stays.
   Future<bool> setEngine(String id) async {
     _drop();
     final ok = await _platform.setEngine(id);
@@ -830,7 +944,8 @@ class FluentTts {
   /// Changes how speech interacts with the device's sound settings.
   ///
   /// Only the settings you pass change; the rest keep their current value
-  /// (see [audioConfig] and [AudioConfig] for what each one does).
+  /// (see [audioConfig] and [AudioConfig] for what each one does). Set
+  /// [clearMediaTitle] to go back to showing the beginning of the text.
   ///
   /// You do not need to call this for speech to be heard in silent mode: by
   /// default the plugin speaks even when an iPhone's silent switch is on or
@@ -853,6 +968,8 @@ class FluentTts {
     bool? navigationGuidance,
     IosAudioSession? iosSession,
     bool? backgroundPlayback,
+    bool? pauseWhenUnplugged,
+    bool clearMediaTitle = false,
   }) async {
     final previous = _audio;
     _audio = _audio.copyWith(
@@ -865,6 +982,8 @@ class FluentTts {
       navigationGuidance: navigationGuidance,
       iosSession: iosSession,
       backgroundPlayback: backgroundPlayback,
+      pauseWhenUnplugged: pauseWhenUnplugged,
+      clearMediaTitle: clearMediaTitle,
     );
     _audioSent = true;
     try {
@@ -885,7 +1004,15 @@ class FluentTts {
     String? path,
     Duration? silence,
   ) {
-    return Utterance._('$_session-${_nextId++}', text, options, path, silence);
+    final number = _nextId++;
+    return Utterance._(
+      '$_session-$number',
+      number,
+      text,
+      options,
+      path,
+      silence,
+    );
   }
 
   Utterance _submit(Utterance utterance, QueueMode mode) {
@@ -976,7 +1103,9 @@ class FluentTts {
       // Nothing (left) to say. Engines disagree on what to report for empty
       // text, so it completes here, in its turn.
       scheduleMicrotask(() {
-        if (stillLive()) _finish(utterance, SpeechOutcome.completed);
+        if (!stillLive()) return;
+        _silenceLeftover(utterance);
+        _finish(utterance, SpeechOutcome.completed);
       });
       return;
     }
@@ -994,9 +1123,18 @@ class FluentTts {
         if (stillLive()) _send(utterance);
       },
       onError: (Object e) {
-        if (stillLive()) _fail(utterance, _wrap(e));
+        if (!stillLive()) return;
+        _silenceLeftover(utterance);
+        _fail(utterance, _wrap(e));
       },
     );
+  }
+
+  /// Stops what the platform may still be saying for [utterance], when it ends
+  /// without anything new having been sent to replace it: after a seek to the
+  /// end, or a change to a language there is no voice for.
+  void _silenceLeftover(Utterance utterance) {
+    if (utterance._sentSegment > 0) _ignore(_platform.stop());
   }
 
   /// Languages whose voices are given Latin script: Serbian Cyrillic is
@@ -1012,16 +1150,19 @@ class FluentTts {
         options.voiceFallback != VoiceFallback.platformDefault;
   }
 
-  /// Makes sure a voice exists for the language of [utterance], choosing a
-  /// related one where that is allowed. Throws [VoiceUnavailableException].
+  /// Makes sure a voice exists for the language of [utterance], choosing one
+  /// of another region or a related language where that is needed and
+  /// allowed. Throws [VoiceUnavailableException].
   Future<void> _resolveVoice(Utterance utterance) async {
     final segment = utterance._segment;
-    final substitute = await _findSubstitute(utterance);
+    final reader = await _findReader(utterance);
     // While the voice list was being read the utterance may have been held
     // back, sent again or given other options. This answer was worked out
     // for what it was then; it must not be recorded against what it is now.
     if (utterance._segment != segment) return;
+    final substitute = reader.substitute;
     utterance._voiceResolved = true;
+    utterance._voiceLanguage = reader.language;
     utterance._substituteVoice = substitute;
     utterance._transliterated =
         substitute != null &&
@@ -1029,50 +1170,38 @@ class FluentTts {
         containsCyrillic(utterance.text);
   }
 
-  /// Decides which voice reads [utterance], whose options name a language
-  /// but no voice. Returns null to let the platform pick (a voice for the
-  /// language is installed, or the voice list cannot be trusted), or a voice
-  /// of a related language to use instead. Throws
-  /// [VoiceUnavailableException] when nothing suitable is installed.
-  Future<Voice?> _findSubstitute(Utterance utterance) async {
+  /// Decides who reads [utterance], whose options name a language but no
+  /// voice. Throws [VoiceUnavailableException] when nothing suitable is
+  /// installed.
+  Future<_Reader> _findReader(Utterance utterance) async {
     final options = utterance._options;
     final language = options.language!;
-    final policy = options.voiceFallback;
-
-    List<Voice>? all;
-    try {
-      all = await _allVoices();
-    } on TtsException {
-      all = null;
-    }
-    // Without a list to check against, let the platform try.
-    if (all == null || all.isEmpty) return null;
-
     final base = _baseLanguage(language);
-    var downloadable = false;
-    for (final voice in all) {
-      if (!voice.speaks(base)) continue;
-      if (voice.installed) return null;
-      downloadable = true;
-    }
 
-    // Installed voices of related languages, in the order they are tried.
-    final related = <Voice>[
-      for (final other in relatedLanguages[base] ?? const <String>[])
-        for (final voice in all)
-          if (voice.installed && voice.speaks(other)) voice,
-    ];
-    final substitute =
-        policy == VoiceFallback.automatic ||
-        (policy == VoiceFallback.askFirst && _relatedAllowed.contains(base));
-    if (substitute && related.isNotEmpty) return related.first;
+    var all = await _voicesIfAny();
+    // Without a list to check against, let the platform try.
+    if (all.isEmpty) return const _Reader();
+
+    var reader = await _readerAmong(all, options);
+    if (reader == null && utterance._number >= _voicesReadAt) {
+      // The list is older than this utterance, and the user may have
+      // installed the voice since: that is what the missing-voice dialog
+      // asks them to do. Read it again before giving up. A queue of
+      // utterances made together shares one such reading.
+      final current = await _voicesIfAny(refresh: true);
+      if (current.isNotEmpty) {
+        all = current;
+        reader = await _readerAmong(all, options);
+      }
+    }
+    if (reader != null) return reader;
 
     // Nothing may or can stand in. The app is told, with what it needs to
     // offer the user a way forward: for askFirst, the related voices they
     // could agree to. Only if asked to does the plugin open the settings by
     // itself.
-    final offered = policy == VoiceFallback.askFirst
-        ? related
+    final offered = options.voiceFallback == VoiceFallback.askFirst
+        ? _relatedVoices(base, all)
         : const <Voice>[];
     var settingsOpened = false;
     if (openSettingsWhenVoiceMissing &&
@@ -1087,11 +1216,45 @@ class FluentTts {
     throw VoiceUnavailableException(
       language,
       relatedVoices: List<Voice>.unmodifiable(offered),
-      downloadable: downloadable,
+      downloadable: all.any((voice) => voice.speaks(base)),
       settingsOpened: settingsOpened,
       text: utterance.text,
       options: options,
     );
+  }
+
+  /// The voice list, or an empty one if the platform cannot give it.
+  Future<List<Voice>> _voicesIfAny({bool refresh = false}) async {
+    try {
+      return await _allVoices(refresh: refresh);
+    } on TtsException {
+      return const <Voice>[];
+    }
+  }
+
+  /// Who among [all] can read an utterance with [options], or null.
+  Future<_Reader?> _readerAmong(List<Voice> all, SpeechOptions options) async {
+    final language = options.language!;
+    final base = _baseLanguage(language);
+
+    final own = _installedFor(base, all);
+    if (own.isNotEmpty) {
+      // Which voice of a language speaks is left to the platform, because
+      // the user may have chosen one in its settings. But it has to be asked
+      // for a language it has: given `de-AT` and only a voice for `de-DE`,
+      // some platforms fall back to their default voice, whatever that
+      // speaks.
+      if (own.any((voice) => voice.speaks(language))) return const _Reader();
+      return _Reader(language: (await _bestVoice(language, own)).locale);
+    }
+
+    final policy = options.voiceFallback;
+    final mayStandIn =
+        policy == VoiceFallback.automatic ||
+        (policy == VoiceFallback.askFirst && _relatedAllowed.contains(base));
+    final related = _relatedVoices(base, all);
+    if (!mayStandIn || related.isEmpty) return null;
+    return _Reader(substitute: related.first);
   }
 
   static bool _isFullPath(String path) =>
@@ -1124,6 +1287,24 @@ class FluentTts {
   static String _baseLanguage(String tag) =>
       tag.split(RegExp('[-_]')).first.toLowerCase();
 
+  /// The region in a language tag, in lowercase: `at` for `de-AT`, `rs` for
+  /// `sr-Latn-RS`, `419` for `es-419`. Null if it names none.
+  ///
+  /// Chinese is often given by script alone, while voices are listed by
+  /// region, so there the script says which region is meant.
+  static String? _region(String tag) {
+    final parts = tag.toLowerCase().split(RegExp('[-_]'));
+    for (final part in parts.skip(1)) {
+      if (part.length == 1) break; // what follows is an extension
+      if (_regionCode.hasMatch(part)) return part;
+    }
+    if (parts.first != 'zh') return null;
+    if (parts.contains('hant')) return 'tw';
+    return parts.contains('hans') ? 'cn' : null;
+  }
+
+  static final RegExp _regionCode = RegExp(r'^([a-z]{2}|[0-9]{3})$');
+
   void _send(Utterance utterance) {
     _start(); // subscribes again if the platform's reports had ended
     final segment = utterance._segment;
@@ -1136,13 +1317,16 @@ class FluentTts {
       utterance._spokenAs = converted;
       text = converted.text;
     }
-    final substitute = utterance._substituteVoice;
+    utterance._sentSegment = segment;
     final request = SpeechRequest(
       id: utterance._platformId,
       text: text,
-      options: substitute == null
-          ? utterance._options
-          : utterance._options.copyWith(voice: substitute),
+      options: utterance._options.copyWith(
+        voice: utterance._substituteVoice,
+        // `de_AT`, as a locale often prints, is `de-AT` to the platforms.
+        language: (utterance._voiceLanguage ?? utterance._options.language)
+            ?.replaceAll('_', '-'),
+      ),
     );
     final path = utterance._filePath;
     final sent = path == null
@@ -1210,14 +1394,32 @@ class FluentTts {
       case PlatformEventType.cancelled:
         _finish(utterance, SpeechOutcome.cancelled);
       case PlatformEventType.failed:
-        _fail(
-          utterance,
-          TtsException(
-            'synthesis_failed',
-            event.message ?? 'The speech engine reported an error.',
-          ),
-        );
+        _fail(utterance, _failure(utterance, event));
     }
+  }
+
+  /// The exception for a failure the platform reported with [event].
+  static TtsException _failure(Utterance utterance, PlatformEvent event) {
+    final code = event.code ?? TtsErrorCodes.synthesisFailed;
+    final notDownloaded = code == 'voice_not_downloaded';
+    if (notDownloaded || code == TtsErrorCodes.voiceUnavailable) {
+      final options = utterance._options;
+      final language = options.language ?? options.voice?.locale;
+      if (language != null) {
+        // The same exception as when the voice list says so, so that the app
+        // has one case to handle and the dialog is shown for both.
+        return VoiceUnavailableException(
+          language,
+          downloadable: notDownloaded,
+          text: utterance.text,
+          options: options,
+        );
+      }
+    }
+    return TtsException(
+      notDownloaded ? TtsErrorCodes.voiceUnavailable : code,
+      event.message ?? 'The speech engine reported an error.',
+    );
   }
 
   void _emit(Utterance utterance, SpeechEvent event) {
@@ -1279,4 +1481,17 @@ class FluentTts {
   static void _ignore(Future<void> future) {
     future.then((_) {}, onError: (Object _) {});
   }
+}
+
+/// Who reads an utterance that names a language but no voice. With neither
+/// field set, the platform picks a voice for the language as it was given.
+class _Reader {
+  const _Reader({this.language, this.substitute});
+
+  /// The tag of an installed voice, to ask the platform for instead of the
+  /// language that was given, which has a voice for other regions only.
+  final String? language;
+
+  /// The voice of a related language.
+  final Voice? substitute;
 }

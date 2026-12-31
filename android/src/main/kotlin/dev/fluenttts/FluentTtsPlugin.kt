@@ -106,6 +106,7 @@ class FluentTtsPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventCha
                     mediaTitle = call.argument<String>("mediaTitle"),
                     navigationGuidance = call.argument<Boolean>("navigationGuidance") == true,
                     backgroundPlayback = background,
+                    pauseWhenUnplugged = call.argument<Boolean>("pauseWhenUnplugged") != false,
                 )
                 result.success(null)
             }
@@ -159,6 +160,7 @@ class FluentTtsPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventCha
             text = text,
             voiceId = call.argument<String>("voiceId"),
             language = call.argument<String>("language"),
+            languageRequired = call.argument<Boolean>("languageRequired") == true,
             rate = (call.argument<Number>("rate") ?: 1.0).toFloat(),
             pitch = (call.argument<Number>("pitch") ?: 1.0).toFloat(),
             volume = (call.argument<Number>("volume") ?: 1.0).toFloat(),

@@ -82,7 +82,8 @@ public final class FluentTtsPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
           ?? .duck,
         customSession: SpeechEngine.CustomSession(args["iosSession"] as? [String: Any]),
         mediaControls: args["mediaControls"] as? Bool ?? false,
-        mediaTitle: args["mediaTitle"] as? String)
+        mediaTitle: args["mediaTitle"] as? String,
+        pauseWhenUnplugged: args["pauseWhenUnplugged"] as? Bool ?? true)
       result(nil)
     case "openVoiceSettings":
       result(Self.openVoiceSettings())

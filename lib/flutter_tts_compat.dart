@@ -37,12 +37,8 @@ import 'fluent_tts.dart';
 typedef ErrorHandler = void Function(dynamic message);
 
 /// As in flutter_tts.
-typedef ProgressHandler = void Function(
-  String text,
-  int start,
-  int end,
-  String word,
-);
+typedef ProgressHandler =
+    void Function(String text, int start, int end, String word);
 
 /// As in flutter_tts: the platform a [SpeechRateValidRange] is for.
 enum TextToSpeechPlatform { android, ios }
@@ -123,13 +119,27 @@ class FlutterTts {
   bool _awaitSpeak = false;
   bool _awaitSynth = false;
 
-  void Function()? _onStart;
-  void Function()? _onComplete;
-  void Function()? _onCancel;
-  void Function()? _onPause;
-  void Function()? _onContinue;
-  ErrorHandler? _onError;
-  ProgressHandler? _onProgress;
+  /// What [setStartHandler] sets. As in flutter_tts, the handlers can also be
+  /// assigned directly, and set to null to remove them.
+  void Function()? startHandler;
+
+  /// What [setCompletionHandler] sets.
+  void Function()? completionHandler;
+
+  /// What [setCancelHandler] sets.
+  void Function()? cancelHandler;
+
+  /// What [setPauseHandler] sets.
+  void Function()? pauseHandler;
+
+  /// What [setContinueHandler] sets.
+  void Function()? continueHandler;
+
+  /// What [setErrorHandler] sets.
+  ErrorHandler? errorHandler;
+
+  /// What [setProgressHandler] sets.
+  ProgressHandler? progressHandler;
 
   // ------------------------------------------------------------ speaking
 
@@ -345,11 +355,43 @@ class FlutterTts {
   /// Language tags with at least one voice, for example `["en-US", "hr-HR"]`.
   Future<dynamic> get getLanguages async => _tts.languages();
 
-  /// Voices as maps with `name` and `locale`, as flutter_tts returns them.
+  /// Voices as maps with `name` and `locale`, and the other keys flutter_tts
+  /// has on each platform: `identifier` and `gender` on iOS, macOS and
+  /// Windows, `quality` on iOS, macOS and Android, and `network_required` on
+  /// Android. (Android's `latency` and `features` are not available.)
   Future<dynamic> get getVoices async => <Map<String, String>>[
-    for (final voice in await _tts.voices())
-      {'name': voice.name, 'locale': voice.locale},
+    for (final voice in await _tts.voices()) _voiceMap(voice),
   ];
+
+  static Map<String, String> _voiceMap(Voice voice) {
+    final platform = kIsWeb ? null : defaultTargetPlatform;
+    final android = platform == TargetPlatform.android;
+    final apple =
+        platform == TargetPlatform.iOS || platform == TargetPlatform.macOS;
+    final windows = platform == TargetPlatform.windows;
+    return {
+      'name': voice.name,
+      'locale': voice.locale,
+      if (apple || windows) ...{
+        'identifier': voice.id,
+        'gender': windows && voice.gender == VoiceGender.unspecified
+            ? 'unknown'
+            : voice.gender.name,
+      },
+      if (apple)
+        'quality': voice.quality == VoiceQuality.standard
+            ? 'default'
+            : voice.quality.name,
+      if (android) ...{
+        'quality': switch (voice.quality) {
+          VoiceQuality.premium => 'very high',
+          VoiceQuality.enhanced => 'high',
+          VoiceQuality.standard => 'normal',
+        },
+        'network_required': voice.requiresNetwork ? '1' : '0',
+      },
+    };
+  }
 
   /// Package names of the installed Android speech engines.
   Future<dynamic> get getEngines async => <String>[
@@ -365,12 +407,11 @@ class FlutterTts {
     return null;
   }
 
-  /// The system's default voice as a map with `name` and `locale`, or null
+  /// The system's default voice as a map like those of [getVoices], or null
   /// if there is none.
   Future<dynamic> get getDefaultVoice async {
     final voice = await _tts.defaultVoice(language: _language);
-    if (voice == null) return null;
-    return <String, String>{'name': voice.name, 'locale': voice.locale};
+    return voice == null ? null : _voiceMap(voice);
   }
 
   /// Whether a voice for [language] is installed.
@@ -415,26 +456,28 @@ class FlutterTts {
   // ------------------------------------------------------------ handlers
 
   /// Called when an utterance starts to sound.
-  void setStartHandler(void Function() callback) => _onStart = callback;
+  void setStartHandler(void Function() callback) => startHandler = callback;
 
   /// Called when an utterance has been spoken to the end.
-  void setCompletionHandler(void Function() callback) => _onComplete = callback;
+  void setCompletionHandler(void Function() callback) =>
+      completionHandler = callback;
 
   /// Called when an utterance is stopped before its end.
-  void setCancelHandler(void Function() callback) => _onCancel = callback;
+  void setCancelHandler(void Function() callback) => cancelHandler = callback;
 
   /// Called when speech is paused.
-  void setPauseHandler(void Function() callback) => _onPause = callback;
+  void setPauseHandler(void Function() callback) => pauseHandler = callback;
 
   /// Called when paused speech continues.
-  void setContinueHandler(void Function() callback) => _onContinue = callback;
+  void setContinueHandler(void Function() callback) =>
+      continueHandler = callback;
 
   /// Called with a message when an utterance fails.
-  void setErrorHandler(ErrorHandler handler) => _onError = handler;
+  void setErrorHandler(ErrorHandler handler) => errorHandler = handler;
 
   /// Called for each word as it is spoken, with the text, the word's
   /// start and end offsets, and the word.
-  void setProgressHandler(ProgressHandler handler) => _onProgress = handler;
+  void setProgressHandler(ProgressHandler handler) => progressHandler = handler;
 
   /// Stops listening to speech events. Call when the object is no longer
   /// needed.
@@ -456,24 +499,24 @@ class FlutterTts {
     if (text == null) return;
     switch (event) {
       case SpeechStarted():
-        _onStart?.call();
+        startHandler?.call();
       case SpeechWord():
-        _onProgress?.call(text, event.start, event.end, event.word);
+        progressHandler?.call(text, event.start, event.end, event.word);
       case SpeechMuted():
         break; // flutter_tts has no such notification
       case SpeechPaused():
-        _onPause?.call();
+        pauseHandler?.call();
       case SpeechResumed():
-        _onContinue?.call();
+        continueHandler?.call();
       case SpeechCompleted():
         _mine.remove(id);
-        _onComplete?.call();
+        completionHandler?.call();
       case SpeechCancelled():
         _mine.remove(id);
-        _onCancel?.call();
+        cancelHandler?.call();
       case SpeechFailed(:final error):
         _mine.remove(id);
-        _onError?.call(error.message);
+        errorHandler?.call(error.message);
     }
   }
 }

@@ -6,7 +6,7 @@ The complete guide. For a short overview, see the [README](../README.md).
 
 | | Minimum |
 |---|---|
-| Flutter | 3.50.3 |
+| Flutter | 3.44 |
 | iOS | 13.0 |
 | macOS | 10.15 |
 | Android | API 24 (word events and precise resume need API 26) |
@@ -96,6 +96,11 @@ is missing:
 | Any of the four | none of the four | The utterance fails with a `VoiceUnavailableException`, and the user is shown how to install a voice. |
 | Any other language | no voice for it | The same: it fails, and the user is shown how to install it. |
 
+The region does not have to match: if the app asks for `de-AT` and only a
+voice for `de-DE` is installed, that one reads it. Which of a language's
+voices speaks is up to the platform, so a voice the user has chosen in the
+system settings is respected.
+
 When several related voices are installed, the closest is used: for Serbian
 that is Montenegrin, then Bosnian, then Croatian. `utterance.substituteVoice`
 tells you which voice is reading, and `utterance.transliterated` whether the
@@ -106,6 +111,12 @@ to the right place: the speech engine's "install voice data" screen on
 Android, Accessibility → Read & Speak on macOS, Speech settings on Windows.
 On iOS, web and Linux no app can open that screen, so the dialog shows the
 path to it instead.
+
+Once the user has installed the voice, the next `speak` in that language
+finds it; the app does not have to be restarted or told. Call
+`tts.voices(refresh: true)` to update a list of voices the app shows, or to
+have a newly installed voice take over from a related one that has been
+reading in its place.
 
 `FluentTtsScope` from the quick start shows that dialog for you. It is in
 the app's language when that is Serbian (Cyrillic or Latin), Croatian,
@@ -136,6 +147,22 @@ FluentTtsScope(
   ),
   child: HomePage(),
 )
+```
+
+An app that uses a router has no `home` to wrap. Put the scope in the app
+widget's `builder` instead, where it stays whatever page is shown, and give it
+the router's navigator key, because the `builder` is above the `Navigator`
+that shows the dialog:
+
+```dart
+final navigatorKey = GlobalKey<NavigatorState>();
+final router = GoRouter(navigatorKey: navigatorKey, routes: [...]);
+
+MaterialApp.router(
+  routerConfig: router,
+  builder: (context, child) =>
+      FluentTtsScope(navigatorKey: navigatorKey, child: child!),
+);
 ```
 
 Without the scope, set the language and show the dialog yourself:
@@ -229,11 +256,19 @@ tts.speak('It was a dark night.', mode: QueueMode.add);
 On platforms that do not report words (Linux, some browsers), `position` is
 where speech last started, so these work sentence by sentence there.
 
-A sentence ends at `.`, `!`, `?`, `…` or a line break followed by
-whitespace, except where the period clearly does not end one: before a
-lowercase letter (`20. decembra`, `npr. jabuke`), between the numbers of a
-date (`20. 12. 1990.`), after a title (`dr. Petrović`, `prof. Jovanović`)
-and between initials (`J. R. R. Tolkien`).
+A sentence ends at a line break, or at `.`, `!`, `?`, `…` or the mark another
+script uses (`।`, `؟`, `۔`, `。` and others), together with the closing quotes
+and brackets after it. It goes on where the period clearly does not end it:
+before a lowercase letter (`20. decembra`, `npr. jabuke`), in a date
+(`20. 12. 1990.`, `3. Oktober`), after a title (`dr. Petrović`,
+`prof. Jovanović`) and between initials (`J. R. R. Tolkien`).
+
+No list of rules fits every text. If your app knows its sentences better, or
+uses a segmentation library, it can say where they start:
+
+```dart
+tts.sentenceSplitter = (text, language) => mySentenceOffsets(text);
+```
 
 ### Media buttons
 
@@ -353,23 +388,8 @@ media. It still plays at the media volume.
 
 ### Coming from flutter_tts
 
-Change the import and keep your code:
-
-```dart
-// import 'package:flutter_tts/flutter_tts.dart';
-import 'package:fluent_tts/flutter_tts_compat.dart';
-
-final flutterTts = FlutterTts();
-await flutterTts.setLanguage('en-US');
-await flutterTts.setSpeechRate(0.5);
-await flutterTts.speak('Hello');
-```
-
-Every `FlutterTts` method and enum is there, so the app compiles as it is.
-Two things behave differently: a paused utterance is continued with
-`resume()` instead of a second `speak`, and `setSharedInstance` and
-`autoStopSharedSession` do nothing, because silent mode and other apps'
-audio are handled for you. Move to `FluentTts` when convenient.
+Changing the import is enough to start with; see the
+[README](../README.md#coming-from-flutter_tts), which also compares the two.
 
 ### Silent mode and other audio
 
@@ -382,6 +402,12 @@ other apps' audio is lowered while it plays and restored afterwards.
   not mute.
 - **Phone calls and other interruptions** pause speech, and it continues when
   the system hands the audio back.
+- **Unplugging headphones** pauses speech, on iOS, macOS and Android, so that
+  it does not suddenly come out of the loudspeaker; `resume()` continues it.
+  On macOS the same happens when any output being played through is
+  disconnected, such as a monitor with speakers. For short prompts that should
+  be heard either way, turn it off with
+  `configureAudio(pauseWhenUnplugged: false)`.
 
 `configureAudio` only changes the settings you pass; the rest keep their
 value. `tts.audioConfig` shows what is in effect.
@@ -437,32 +463,26 @@ utterance.events.listen((event) {
 
 `utterance.done` completes with `SpeechOutcome.completed` or
 `SpeechOutcome.cancelled`, and throws `TtsException` if the engine failed.
+Its `code` says what happened, so an app can react to it:
 
-## Compared with flutter_tts
+```dart
+try {
+  await tts.speak(text).done;
+} on VoiceUnavailableException catch (error) {
+  await showMissingVoiceDialog(context, error);
+} on TtsException catch (error) {
+  switch (error.code) {
+    case TtsErrorCodes.notAllowed: ...   // a browser, before the first click
+    case TtsErrorCodes.network: ...      // a voice that needs a connection
+    default: ...
+  }
+}
+```
 
-| | flutter_tts | fluent_tts |
-|---|---|---|
-| Wait for speech to finish | opt-in global flag | `await utterance.done` |
-| Options | global, mutable | per utterance |
-| Normal speed | differs by platform | `1.0` everywhere |
-| Events | untyped handler setters | sealed classes, per-utterance streams |
-| Android `<queries>` entry | added by hand | bundled |
-| Silent mode on iOS | needs audio-category setup | audible by default |
-| Word offsets after an Android pause | shift; tracked by the app | always refer to the full text |
-| Language without a voice | read by the default voice | clear error, settings, or a related voice |
-| Sentence skipping, seeking, mid-speech speed change | no | yes |
-| Media buttons | no | yes |
-| Keeps reading in the background on Android | no | yes (opt-in foreground service) |
-| Linux | not listed | supported |
-| Android engine choice | yes | yes |
-| iOS audio session | category, options, mode | automatic by default; category, options, mode on request |
-| Navigation audio on Android, default engine and voice | yes | yes |
-| Downloadable-voice check, save by file name | yes | yes |
-| Oldest Android | API 21 | API 24 |
-| Apps still on CocoaPods | supported | not supported (Swift Package Manager only) |
-
-Based on flutter_tts 4.2.5's pub.dev page. It is a mature package with a long
-track record; fluent_tts is new and has had far less real-world use.
+If the speech engine itself crashes or is restarted (an update of the engine
+on Android, the Speech Dispatcher service on Linux), the plugin connects to it
+again and continues where it was. Only if that fails does the utterance end
+with `TtsErrorCodes.engineUnavailable`.
 
 ## Design
 
@@ -515,6 +535,7 @@ The plugin's own tests (`test/fluent_tts_test.dart`) contain a complete fake.
 | Synthesis to file | ✓ | ✓ | ✓ | – | ✓ | – |
 | Silent-mode and other-audio control | ✓ | n/a | ✓ | n/a | n/a | n/a |
 | Pauses for phone calls, then continues | ✓ | n/a | ✓ | n/a | n/a | n/a |
+| Pauses when headphones are unplugged | ✓ | ✓ | ✓ | – | – | – |
 | Zero-volume warning | ✓ | – | ✓ | – | – | – |
 | Missing-voice check | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Related voice for Serbian, Montenegrin, Bosnian, Croatian | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -569,30 +590,25 @@ What has been checked, so you know what to trust:
 
 | | Status |
 |---|---|
-| Dart (queue, voices, fallback, dialog texts) | Unit tests pass |
-| macOS | Built and spoke (an earlier version) |
-| Linux plugin | Compiles (syntax and types) against the real Flutter and Speech Dispatcher headers; not run |
-| Windows plugin | Compiles (syntax and types) against the real Flutter headers, with stand-ins for the Windows SDK; not run |
-| iOS, Android, Web | Not yet built or run by the author |
+| Dart (queue, voices, fallback, dialog, sentences) | Unit tests on every change, on the latest Flutter and the oldest supported one |
+| macOS, iOS, Android, Windows, Web | Run by the author; built on every change |
+| Linux | Integration tests against Speech Dispatcher and espeak-ng on every change; not yet tried by the author on a desktop |
 
-Two things close the gap, and both are in this repository:
-
-- `.github/workflows/ci.yml` analyzes, runs the Dart tests and builds the
-  example for all six platforms on every push.
-- `example/integration_test/` speaks through the real engine and checks
-  events, word offsets, queue order, stop, pause/resume and speed:
-
-  ```sh
-  cd example
-  flutter test integration_test -d <device>
-  ```
-
-## Running the example
-
-The example ships without generated platform folders. Create them once:
+`example/integration_test/` speaks through the real engine and checks events,
+word offsets, queue order, stop, pause/resume and speed:
 
 ```sh
 cd example
-flutter create --platforms=ios,macos,android,web,windows,linux .
+flutter test integration_test -d <device>
+```
+
+`.github/workflows/ci.yml` runs it on Linux, and for information on the
+Android emulator, macOS and Windows, whose test machines differ in the voices
+and audio devices they have.
+
+## Running the example
+
+```sh
+cd example
 flutter run
 ```

@@ -49,6 +49,7 @@ class MethodChannelTts extends TtsPlatform {
       start: (raw['start'] as num?)?.toInt(),
       end: (raw['end'] as num?)?.toInt(),
       message: raw['message'] as String?,
+      code: raw['code'] as String?,
     );
   }
 

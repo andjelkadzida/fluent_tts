@@ -168,6 +168,60 @@ void main() {
       expect(second.isFinished, isFalse);
     });
 
+    test('a failure says what kind it was', () async {
+      final offline = tts.speak('one');
+      fake.emit(
+        PlatformEventType.failed,
+        pid(offline),
+        message: 'no connection',
+        code: 'network',
+      );
+      await expectLater(
+        offline.done,
+        throwsA(
+          isA<TtsException>()
+              .having((e) => e.code, 'code', TtsErrorCodes.network)
+              .having((e) => e.message, 'message', 'no connection'),
+        ),
+      );
+
+      // A platform that gives no code still reports a failure.
+      final other = tts.speak('two');
+      fake.emit(PlatformEventType.failed, pid(other));
+      await expectLater(
+        other.done,
+        throwsA(
+          isA<TtsException>().having(
+            (e) => e.code,
+            'code',
+            TtsErrorCodes.synthesisFailed,
+          ),
+        ),
+      );
+    });
+
+    test('a voice the engine turns out to lack is a missing voice', () async {
+      const inFrench = SpeechOptions(language: 'fr-FR');
+      for (final (code, downloadable) in [
+        ('voice_unavailable', false),
+        ('voice_not_downloaded', true),
+      ]) {
+        // The list is empty, so only the engine can tell.
+        final utterance = tts.speak('Bonjour', options: inFrench);
+        await pumpEventQueue();
+        fake.emit(PlatformEventType.failed, pid(utterance), code: code);
+        await expectLater(
+          utterance.done,
+          throwsA(
+            isA<VoiceUnavailableException>()
+                .having((e) => e.language, 'language', 'fr-FR')
+                .having((e) => e.downloadable, 'downloadable', downloadable)
+                .having((e) => e.text, 'text', 'Bonjour'),
+          ),
+        );
+      }
+    });
+
     test('a platform that refuses to speak fails the utterance', () async {
       fake.speakError = const TtsException('engine_unavailable', 'no engine');
       final utterance = tts.speak('Hello');
@@ -279,6 +333,16 @@ void main() {
       },
     );
 
+    test('an empty voice list is asked for again', () async {
+      // A browser may answer before it has loaded its voices.
+      expect(await tts.voices(), isEmpty);
+
+      fake.installed = const [Voice(id: 'a', name: 'Alice', locale: 'en-US')];
+      expect(await tts.voices(), hasLength(1));
+      expect(await tts.voices(), hasLength(1));
+      expect(fake.log.where((c) => c == 'voices'), hasLength(2));
+    });
+
     test('the platform learns the audio defaults on first use', () {
       expect(fake.config, isNull);
       tts.speak('Hello');
@@ -313,6 +377,28 @@ void main() {
         expect(tts.audioConfig.navigationGuidance, isTrue); // untouched
       },
     );
+
+    test('the media title can be taken out again', () async {
+      await tts.configureAudio(mediaTitle: 'Chapter 3');
+      await tts.configureAudio(pauseWhenUnplugged: false);
+      expect(tts.audioConfig.mediaTitle, 'Chapter 3');
+
+      await tts.configureAudio(clearMediaTitle: true);
+      expect(tts.audioConfig.mediaTitle, isNull);
+      expect(tts.audioConfig.pauseWhenUnplugged, isFalse); // the rest stays
+      expect(fake.config!.toMap()['pauseWhenUnplugged'], isFalse);
+    });
+
+    test('copyWith can take the voice and the language out', () {
+      const voice = Voice(id: 'a', name: 'Alice', locale: 'en-US');
+      const options = SpeechOptions(voice: voice, language: 'en', rate: 1.5);
+      expect(options.copyWith(rate: 2).voice, voice);
+
+      final cleared = options.copyWith(clearVoice: true, clearLanguage: true);
+      expect(cleared.voice, isNull);
+      expect(cleared.language, isNull);
+      expect(cleared.rate, 1.5);
+    });
 
     test('a refused setting is not kept', () async {
       await tts.configureAudio(otherAudio: OtherAudio.mix);
@@ -405,6 +491,7 @@ void main() {
       expect(args['id'], 'a');
       expect(args['text'], 'Hi');
       expect(args['language'], 'fr-FR');
+      expect(args['languageRequired'], isTrue);
       expect(args['rate'], 3.0); // clamped
       expect(args['pitch'], 1.5);
 
@@ -412,12 +499,15 @@ void main() {
       native!.success({'type': 'progress', 'id': 'a', 'start': 0, 'end': 2});
       native!.success({'type': 'not-a-type', 'id': 'a'});
       native!.success({'type': 'done', 'id': 'a'});
+      native!.success({'type': 'error', 'id': 'a', 'code': 'network'});
       await pumpEventQueue();
       expect(received.map((e) => e.type), [
         PlatformEventType.word,
         PlatformEventType.completed,
+        PlatformEventType.failed,
       ]);
       expect(received.first.end, 2);
+      expect(received.last.code, TtsErrorCodes.network);
       await subscription.cancel();
     });
 

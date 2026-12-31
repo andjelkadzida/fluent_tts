@@ -5,6 +5,9 @@
 A Flutter plugin for text to speech that needs no setup. It speaks in your
 app's language on iOS, macOS, Android, Web, Windows and Linux.
 
+Using `flutter_tts` today? [Change one import](#coming-from-flutter_tts) and
+your code keeps working.
+
 ## Features
 
 - ✅ Android, iOS, macOS, Web, Windows & Linux
@@ -28,6 +31,7 @@ app's language on iOS, macOS, Android, Web, Windows and Linux.
   - ✅ synthesize to file
 - ✅ Android, iOS & macOS
   - ✅ pause and play from headset, Bluetooth and system media controls
+  - ✅ pause when headphones are unplugged
 - ✅ Android, macOS & Windows
   - ✅ open the system's voice settings from a button
 - ✅ Android & iOS
@@ -61,7 +65,9 @@ MaterialApp(home: FluentTtsScope(child: HomePage()));
 ```
 
 This works under any app widget: `MaterialApp` from either Material
-library, `CupertinoApp` or `WidgetsApp`. Requires Flutter 3.50.3 or later.
+library, `CupertinoApp` or `WidgetsApp`. For `MaterialApp.router`, see the
+[guide](doc/GUIDE.md#when-a-language-has-no-voice). Requires Flutter 3.44 or
+later.
 
 Speak, from anywhere:
 
@@ -71,6 +77,52 @@ FluentTts().speak('Dobar dan!');
 
 That is all the code there is to write. The sections below are what each
 platform needs, which is very little, and what else you can do.
+
+## Coming from flutter_tts
+
+Change the import and keep your code:
+
+```dart
+// import 'package:flutter_tts/flutter_tts.dart';
+import 'package:fluent_tts/flutter_tts_compat.dart';
+
+final flutterTts = FlutterTts();
+await flutterTts.setLanguage('en-US');
+await flutterTts.setSpeechRate(0.5);
+await flutterTts.speak('Hello');
+```
+
+The methods, handlers and enums of `FlutterTts` are there, so the app compiles
+as it is. Two things behave differently: a paused utterance is continued with
+`resume()` instead of a second `speak`, and `setSharedInstance` and
+`autoStopSharedSession` do nothing, because silent mode and other apps' audio
+are handled for you. Move to `FluentTts` when convenient.
+
+### Compared with flutter_tts
+
+| | flutter_tts | fluent_tts |
+|---|---|---|
+| Wait for speech to finish | opt-in global flag | `await utterance.done` |
+| Options | global, mutable | per utterance |
+| Normal speed | differs by platform | `1.0` everywhere |
+| Events | untyped handler setters | sealed classes, per-utterance streams |
+| Android `<queries>` entry | added by hand | bundled |
+| Silent mode on iOS | needs audio-category setup | audible by default |
+| Word offsets after an Android pause | shift; tracked by the app | always refer to the full text |
+| Language without a voice | read by the default voice | clear error, settings, or a related voice |
+| Sentence skipping, seeking, mid-speech speed change | no | yes |
+| Media buttons | no | yes |
+| Keeps reading in the background on Android | no | yes (opt-in foreground service) |
+| Linux | not listed | supported |
+| Android engine choice | yes | yes |
+| iOS audio session | category, options, mode | automatic by default; category, options, mode on request |
+| Navigation audio on Android, default engine and voice | yes | yes |
+| Downloadable-voice check, save by file name | yes | yes |
+| Oldest Android | API 21 | API 24 |
+| Apps still on CocoaPods | supported | not supported (Swift Package Manager only) |
+
+Based on flutter_tts 4.2.5's pub.dev page. It is a mature package with a long
+track record; fluent_tts is new and has had far less real-world use.
 
 ## macOS
 
@@ -249,6 +301,7 @@ print(render.filePath);
 await tts.configureAudio(otherAudio: OtherAudio.duck);  // or mix, interrupt
 await tts.configureAudio(respectSilentMode: true);
 await tts.configureAudio(mediaControls: true, mediaTitle: 'Chapter 3');
+await tts.configureAudio(pauseWhenUnplugged: false);    // headphones
 await tts.configureAudio(backgroundPlayback: true);
 final volume = await tts.outputVolume();
 
@@ -322,11 +375,14 @@ try {
   await showMissingVoiceDialog(context, error);
 }
 ```
+
 ## Status
 
-This is a new package. The Dart tests pass and it has been run on macOS, iOS, Android, Windows and Web.
-The web example is deployed to [GitHub Pages](https://andjelkadzida.github.io/fluent_tts/).
-The Linux code has not yet been tested by the author; please report what you find.
+This is a new package. It has been run on macOS, iOS, Android, Windows and
+Web, and you can try the web version on
+[GitHub Pages](https://andjelkadzida.github.io/fluent_tts/). On Linux it is
+tested automatically against the real speech service on every change, but not
+yet by the author on a desktop; please report what you find.
 
 ## Getting Started
 
