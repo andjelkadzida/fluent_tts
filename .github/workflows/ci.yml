@@ -1,3 +1,5 @@
+# publish.yml releases a new version once this workflow passes on master. It
+# finds this workflow by its name, so keep the two in step.
 name: CI
 
 on:
@@ -5,12 +7,9 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
-  workflow_call: # publish.yml runs all of this before it releases a version
 
 concurrency:
-  # github.workflow is the calling workflow, so that a release does not cancel
-  # the ordinary run for the same push, or the other way round.
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
