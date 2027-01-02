@@ -1,10 +1,15 @@
 # 1. A push to master that touches package code runs the `check` job. If
-#    pubspec.yaml has a version without a tag, the whole of ci.yml runs, and
-#    only if all of it passes does the `tag` job tag the commit as v<version>.
+#    pubspec.yaml has a version without a tag, the `ci` job waits for the CI
+#    workflow to pass for the same commit, and only then does the `tag` job tag
+#    the commit as v<version>.
 # 2. That tag push runs the `publish` job, which publishes to pub.dev.
 #
 # pub.dev only accepts publishes from workflows triggered by a tag push,
 # which is why the tag step sits in between.
+#
+# Do not run `dart pub publish` by hand while a release is on its way. If CI
+# failed on a flaky machine, use "Re-run failed jobs" on the CI run first and
+# then on this one.
 
 name: Publish to pub.dev
 
@@ -20,6 +25,9 @@ on:
       - 'windows/**'
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'   # must match the tag pattern set on pub.dev
+  # By hand only: retries a release whose fix touched none of the paths above,
+  # such as CHANGELOG.md or a test.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -31,7 +39,7 @@ concurrency:
 jobs:
   check:
     name: Check for a new version
-    if: github.ref_type == 'branch'
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -54,12 +62,19 @@ jobs:
           fi
           tag="v$version"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+
+          # 0 = the tag exists, 2 = it does not. Anything else means the lookup
+          # itself failed, which must not be mistaken for a new version.
+          status=0
+          git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null || status=$?
+          if [ "$status" -eq 0 ]; then
             echo "::notice::$tag already exists - bump the version in pubspec.yaml to publish."
             echo "new=false" >> "$GITHUB_OUTPUT"
             exit 0
+          elif [ "$status" -ne 2 ]; then
+            echo "::error::Could not look up $tag on the remote (git exit code $status)."
+            exit 1
           fi
-          echo "new=true" >> "$GITHUB_OUTPUT"
 
           # The newest entry of the changelog has to be for this version, so
           # the two files can never disagree in a release.
@@ -68,16 +83,41 @@ jobs:
             echo "::error::CHANGELOG.md starts with '$top' but pubspec.yaml says $version."
             exit 1
           fi
+          echo "new=true" >> "$GITHUB_OUTPUT"
 
-  # A published version can never be replaced, so everything is checked first:
-  # tests, builds for all platforms, and the publish dry run.
+  # A published version can never be replaced, so everything in ci.yml has to
+  # pass first: tests, builds for all platforms, and the publish dry run. Every
+  # push to master starts that workflow anyway; this waits for it rather than
+  # running it all a second time.
   ci:
-    name: CI
+    name: Wait for CI on this commit
     needs: check
     if: needs.check.outputs.new == 'true'
-    uses: ./.github/workflows/ci.yml
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
     permissions:
-      contents: read
+      actions: read
+    steps:
+      - name: Wait for CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+          while true; do
+            state=$(gh api "$runs?head_sha=$GITHUB_SHA&event=push&per_page=1" \
+              --jq '.workflow_runs[0] // empty | "\(.status) \(.conclusion) \(.html_url)"' || true)
+            read -r status conclusion url <<< "$state"
+            if [ "$status" = completed ]; then
+              if [ "$conclusion" = success ]; then
+                echo "CI passed: $url"
+                exit 0
+              fi
+              echo "::error::CI ended with '$conclusion': $url - re-run its failed jobs, then the failed jobs here."
+              exit 1
+            fi
+            echo "CI: ${status:-not started yet}"
+            sleep 30
+          done
 
   # The only job that is given RELEASE_TOKEN, which can push tags and so start
   # a release. It runs nothing but git: no package code, no tests and no
@@ -100,9 +140,34 @@ jobs:
           git tag "$TAG"
           git push origin "$TAG"
 
+  # Keeps a version that was already published by hand from failing the run.
+  pub-dev:
+    name: Look the version up on pub.dev
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.lookup.outputs.publish }}
+    steps:
+      - name: Look the version up
+        id: lookup
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          curl -fsS --retry 3 -o package.json https://pub.dev/api/packages/fluent_tts
+          found=$(jq --arg v "$version" '[.versions[] | select(.version == $v)] | length' package.json)
+          if [ "$found" -eq 0 ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::$version is already on pub.dev, so there is nothing to publish."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+
   publish:
     name: Publish
-    if: github.ref_type == 'tag'
+    needs: pub-dev
+    if: needs.pub-dev.outputs.publish == 'true'
     permissions:
       id-token: write      # lets pub.dev verify the workflow via OIDC
     uses: dart-lang/setup-dart/.github/workflows/publish.yml@v1
