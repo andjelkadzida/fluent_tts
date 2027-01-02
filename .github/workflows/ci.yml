@@ -1,5 +1,5 @@
-# publish.yml releases a new version once this workflow passes on master. It
-# finds this workflow by its name, so keep the two in step.
+# publish.yml waits for this workflow to pass on master before it releases a
+# new version. It finds it by the file name, ci.yml.
 name: CI
 
 on:
@@ -9,7 +9,9 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # A new push to a pull request cancels the previous run. Runs on master are
+  # never cancelled, because a release may be waiting for one.
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 permissions:
